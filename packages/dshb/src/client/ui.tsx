@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { DirectoryFlowOccupant } from './directory-flow.js'
 import { installMobile } from './mobile.js'
 import { registerWorkspaceInstructionMenu } from './workspace-instruction-menu.js'
+import { installRemoteCatalogEntry } from './remote-catalog.js'
 import { installRemoteSessionEntry } from './remote-session.js'
 import { installRemoteWorkspacesSection } from './remote-workspaces.js'
 import { openRemoteSessionFromHash } from './remote-session-bootstrap.js'
@@ -706,6 +707,7 @@ export function apply(ctx: ClientContext): void {
       )
       installRemoteSessionEntry(sub)
       installRemoteWorkspacesSection(sub)
+      installRemoteCatalogEntry(sub)
     },
   })
 

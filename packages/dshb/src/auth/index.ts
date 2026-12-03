@@ -99,8 +99,8 @@ function registerFrontendBootRaceWorkaround(ctx: Context): void {
     const patched = legacyPatch !== source
       ? legacyPatch
       : source.replace(
-          /await ([A-Za-z_$][\w$]*)\.await\(\),([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\)/,
-          'await $1.await(),await new Promise(r=>setTimeout(r,8000)),$2($3,$4)',
+          /await ([A-Za-z_$][\w$]*)\.await\(\),(await )?([A-Za-z_$][\w$]*)\(([A-Za-z_$][\w$]*),([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\)/,
+          'await $1.await(),await new Promise(r=>setTimeout(r,8000)),$2$3($4,$5)',
         )
     if (patched === source) return
 
