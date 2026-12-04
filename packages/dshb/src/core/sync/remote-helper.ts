@@ -4,7 +4,9 @@ const REMOTE_HELPER_SOURCE = String.raw`'use strict'
 const { createHash, timingSafeEqual } = require('node:crypto')
 const MAX_CONTROL = 65536
 const MAX_CHUNK = 1048576
-const MAX_TRANSFER = 107374182400
+// 请求/响应帧流的统一上限（对象带外流允许的最大单次传输）。
+// JSON bundle 的 128MB 上限由发送端（protocol.ts）保证；helper 侧按
+// OBJECT_STREAM_LIMIT 做防线即可。
 const OBJECT_STREAM_LIMIT = 68719476736
 const PATHS = {
   handshake: { path: '/api/dshb/sync/internal/handshake', method: 'GET' },
@@ -56,7 +58,7 @@ function decodeOneFrame(kind, payload, state) {
   if (currentSequence !== state.sequence || !timingSafeEqual(expected, actual)) throw new Error('invalid data chunk')
   state.sequence += 1
   state.totalData += data.length
-  if (state.totalData > MAX_TRANSFER && state.totalData > OBJECT_STREAM_LIMIT) throw new Error('transfer exceeds size limit')
+  if (state.totalData > OBJECT_STREAM_LIMIT) throw new Error('transfer exceeds size limit')
   return { kind: 'data', data }
 }
 
@@ -168,7 +170,7 @@ async function run() {
     for await (var chunk of response.body) {
       var data = Buffer.from(chunk)
       total += data.length
-      if (total > MAX_TRANSFER && total > OBJECT_STREAM_LIMIT) throw new Error('response exceeds size limit')
+      if (total > OBJECT_STREAM_LIMIT) throw new Error('response exceeds size limit')
       for (var offset = 0; offset < data.length; offset += MAX_CHUNK) {
         await writeStdout(encodeData(sequence++, data.subarray(offset, Math.min(offset + MAX_CHUNK, data.length))))
       }
@@ -195,5 +197,8 @@ run().catch(function () {
 
 const REMOTE_HELPER_BASE64 = Buffer.from(REMOTE_HELPER_SOURCE, 'utf8').toString('base64')
 
+// 远端默认 shell 可能是 POSIX sh、PowerShell 或 cmd.exe：单引号在 cmd.exe 里
+// 不会被剥离（node 会把引号当脚本内容解析而直接语法错误）。改用双引号——
+// base64 字符集（A-Za-z0-9+/=）在三种 shell 的双引号里都不触发展开，三端通用。
 export const REMOTE_SYNC_HELPER_COMMAND =
-  `node -e 'eval(Buffer.from("${REMOTE_HELPER_BASE64}","base64").toString("utf8"))'`
+  `node -e "eval(Buffer.from('${REMOTE_HELPER_BASE64}','base64').toString('utf8'))"`

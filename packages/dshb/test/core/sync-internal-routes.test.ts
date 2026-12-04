@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -219,5 +219,73 @@ describe('loopback sync handshake route', () => {
     expect(handshake.body.capabilities).toContain('session-event-tail-delta-v1')
     expect(manifestResponse.body.manifest).toEqual(manifest)
     expect(entriesResponse.body.bundle).toEqual(bundle)
+  })
+
+  it('serves raw session files located through the DSH project directory naming', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'dshb-sync-file-route-'))
+    homes.push(home)
+    mkdirSync(join(home, 'dshb'), { recursive: true, mode: 0o700 })
+    const state = new SyncStateStore(home)
+    const mirrorPath = join(home, 'dshb', 'mirrors', 'p-node', 'slug')
+    const mappingKey = JSON.stringify(['i-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'ws-1', '/remote/project'])
+    state.update((draft) => {
+      draft.workspaces[mappingKey] = {
+        originInstanceId: 'i-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        originWorkspaceId: 'ws-1',
+        localWorkspaceId: 'ws-local',
+        localPath: mirrorPath,
+        localNodeId: 'node-local',
+        remotePath: '/remote/project',
+        title: 'Work',
+        revision: { physicalTimeMs: 1, logicalCounter: 0, writerInstanceId: 'i-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+        contentDigest: `sha256:${'a'.repeat(64)}`,
+      }
+    })
+    const routes: Array<{ handler: (req: never, res: never) => unknown }> = []
+    const ctx = {
+      webServer: { register(route: { handler: (req: never, res: never) => unknown }) { routes.push(route); return () => {} } },
+      effect(register: () => () => void) { register() },
+    }
+    const sessionSync = {
+      exportBundle: async () => makeSyncSessionBundle('i-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', []),
+      exportManifest: async () => makeSyncSessionManifest('i-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', []),
+      exportEntries: async () => makeSyncSessionBundle('i-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', []),
+      applyBundle: async () => ({ created: 0, updated: 0, archived: 0, deleted: 0, skipped: 0, unmapped: 0 }),
+    }
+    registerSyncInternalRoutes(ctx as never, state, undefined, sessionSync as unknown as SyncSessionService)
+
+    // 与 dsh persistence 的 projectKey（'--cwd--' 命名）一致的目录名：
+    // 分隔符（'/'、'\'、':'）折叠为 '-'，安全字符原样保留。
+    const projectDir = `--${mirrorPath.replaceAll('\\', '/').split(/[/:]/).filter(Boolean).join('-')}--`
+    const sessionFile = join(home, 'sessions', projectDir, 'session-abc', 'session.v4.jsonl.zstd')
+    mkdirSync(join(home, 'sessions', projectDir, 'session-abc'), { recursive: true })
+    const fileBytes = Buffer.from('zstd'.padEnd(96, 'x'))
+    writeFileSync(sessionFile, fileBytes)
+
+    const serve = async (sessionId: string, remotePath: string): Promise<{ status: number; body: unknown }> => {
+      const request = new MockRequest('POST', '127.0.0.1', '127.0.0.1:3080', '/api/dshb/sync/internal/sessions/file')
+      request.headers['content-type'] = 'application/json'
+      const response = {
+        status: 0,
+        body: undefined as unknown,
+        writeHead(status: number) { this.status = status },
+        end(value?: unknown) { this.body = value },
+      }
+      const pending = Promise.resolve(routes[1]!.handler(request as never, response as never))
+      request.emit('data', Buffer.from(JSON.stringify({ sessionId, remotePath })))
+      request.emit('end')
+      await pending
+      return { status: response.status, body: response.body }
+    }
+
+    const hit = await serve('session-abc', '/remote/project')
+    expect(hit.status).toBe(200)
+    expect(hit.body).toEqual(fileBytes)
+
+    // 路径遍历 / 非法会话 ID：拒绝。
+    const traversal = await serve('session-../secrets', '/remote/project')
+    expect(traversal.status).toBe(400)
+    const unmapped = await serve('session-abc', '/remote/unknown')
+    expect(unmapped.status).toBe(404)
   })
 })

@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize, posix, sep } from 'node:path'
 
 export interface WorkspaceBinding {
   mirrorPath: string
@@ -18,8 +18,54 @@ function dshHome(): string {
   return process.env.DSH_HOME ?? join(homedir(), '.dsh')
 }
 
-function normalize(p: string): string {
-  return p.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/'
+/**
+ * 归一化宿主侧镜像路径。使用平台相关的 path.normalize，Windows（含正斜杠
+ * 输入）与 POSIX 各自得到规范形式；旧实现只处理 '/'，Windows 路径永远
+ * 无法命中前缀匹配。
+ */
+function normalizeMirrorPath(path: string): string {
+  const normalized = normalize(path)
+  const trimmed = normalized.length > 1 && normalized.endsWith(sep) ? normalized.slice(0, -1) : normalized
+  return trimmed || normalized
+}
+
+/** 远端路径恒为远端主机上的 POSIX 绝对路径，与本地平台无关。 */
+function normalizeRemoteBindingPath(path: string): string {
+  const normalized = posix.normalize(path)
+  const trimmed = normalized.length > 1 && normalized.endsWith('/') ? normalized.slice(0, -1) : normalized
+  return trimmed || normalized
+}
+
+function parseBindings(content: string): WorkspaceBinding[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(content)
+  } catch {
+    throw new Error('Invalid JSON in workspace-bindings.json')
+  }
+  if (!Array.isArray(parsed)) throw new Error('workspace-bindings.json must contain an array')
+  return parsed.map((value): WorkspaceBinding => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new Error('Invalid workspace binding entry')
+    }
+    const binding = value as Record<string, unknown>
+    if (typeof binding.mirrorPath !== 'string' || !binding.mirrorPath ||
+      typeof binding.nodeId !== 'string' || !binding.nodeId ||
+      typeof binding.remotePath !== 'string' || !binding.remotePath ||
+      (binding.workspaceId !== undefined && typeof binding.workspaceId !== 'string')) {
+      throw new Error('Invalid workspace binding entry')
+    }
+    return {
+      mirrorPath: normalizeMirrorPath(binding.mirrorPath),
+      nodeId: binding.nodeId,
+      remotePath: normalizeRemoteBindingPath(binding.remotePath),
+      ...(binding.workspaceId === undefined ? {} : { workspaceId: binding.workspaceId }),
+    }
+  })
+}
+
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error
 }
 
 export class WorkspaceBindingsStore {
@@ -32,16 +78,25 @@ export class WorkspaceBindingsStore {
 
   private load(): void {
     if (this.loaded) return
-    this.loaded = true
+    // 只有「文件不存在」才视为空存储。任何其他读失败（IO 错误、半写入、
+    // 权限、损坏 JSON）都必须抛出：一旦静默当作空列表，导出侧的会话资格
+    // 清点会把所有会话判为已删除并生成墓碑传播给对端，随后任何一次
+    // save() 还会把清空结果写回磁盘，造成不可恢复的数据丢失。
+    // 失败不置 loaded：后续调用重试读取，错误持续可见。
+    let content: string
     try {
-      this.bindings = (JSON.parse(readFileSync(this.file(), 'utf8')) as WorkspaceBinding[]).map((b) => ({
-        ...b,
-        mirrorPath: normalize(b.mirrorPath),
-        remotePath: normalize(b.remotePath),
-      }))
-    } catch {
-      this.bindings = []
+      content = readFileSync(this.file(), 'utf8')
+    } catch (error) {
+      if (isNodeError(error) && error.code === 'ENOENT') {
+        this.loaded = true
+        this.bindings = []
+        return
+      }
+      throw error
     }
+    const bindings = parseBindings(content)
+    this.loaded = true
+    this.bindings = bindings
   }
 
   private save(): void {
@@ -55,16 +110,16 @@ export class WorkspaceBindingsStore {
 
   add(binding: Omit<WorkspaceBinding, 'mirrorPath'> & { mirrorPath: string }): void {
     this.load()
-    const mirrorPath = normalize(binding.mirrorPath)
-    this.bindings = this.bindings.filter((b) => normalize(b.mirrorPath) !== mirrorPath)
-    this.bindings.push({ ...binding, mirrorPath, remotePath: normalize(binding.remotePath) })
+    const mirrorPath = normalizeMirrorPath(binding.mirrorPath)
+    this.bindings = this.bindings.filter((b) => normalizeMirrorPath(b.mirrorPath) !== mirrorPath)
+    this.bindings.push({ ...binding, mirrorPath, remotePath: normalizeRemoteBindingPath(binding.remotePath) })
     this.save()
   }
 
   remove(mirrorPath: string): void {
     this.load()
-    const target = normalize(mirrorPath)
-    this.bindings = this.bindings.filter((b) => normalize(b.mirrorPath) !== target)
+    const target = normalizeMirrorPath(mirrorPath)
+    this.bindings = this.bindings.filter((b) => normalizeMirrorPath(b.mirrorPath) !== target)
     this.save()
   }
 
@@ -75,19 +130,20 @@ export class WorkspaceBindingsStore {
 
   resolve(path: string): BindingHit | undefined {
     this.load()
-    const target = normalize(path)
+    const target = normalizeMirrorPath(path)
     let best: WorkspaceBinding | undefined
     for (const b of this.bindings) {
-      const root = normalize(b.mirrorPath)
-      if (target === root || target.startsWith(`${root}/`)) {
-        if (!best || root.length > normalize(best.mirrorPath).length) best = b
+      const root = normalizeMirrorPath(b.mirrorPath)
+      if (target === root || target.startsWith(root + sep)) {
+        if (!best || root.length > normalizeMirrorPath(best.mirrorPath).length) best = b
       }
     }
     if (!best) return undefined
-    const root = normalize(best.mirrorPath)
-    const remoteRoot = normalize(best.remotePath)
-    const suffix = target === root ? '' : target.slice(root.length)
-    return { nodeId: best.nodeId, remotePath: normalize(`${remoteRoot}${suffix}`) }
+    const root = normalizeMirrorPath(best.mirrorPath)
+    const remoteRoot = normalizeRemoteBindingPath(best.remotePath)
+    // 镜像侧后缀统一转成 POSIX 分隔符：远端路径是远端主机上的 POSIX 路径。
+    const relative = target.slice(root.length).split(sep).filter(Boolean).join('/')
+    return { nodeId: best.nodeId, remotePath: normalizeRemoteBindingPath(`${remoteRoot}/${relative}`) }
   }
 
   mirrorRoot(nodeId: string, slug: string): string {

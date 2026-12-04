@@ -22,6 +22,42 @@ import { exportSyncCatalog } from './catalog.js'
 // 避免对端（或恶意请求）把宿主堆吃满。协调器分批后正常请求远小于该值。
 const MAX_APPLY_BODY_BYTES = 128 * 1024 * 1024
 
+/**
+ * 从 mirror 本地路径推导 DSH home（`<home>/dshb/mirrors/<node>/<slug>`）。
+ * 分隔符按两种平台形态识别（'/' 与 '\'），Windows 镜像路径同样命中；
+ * 不含该标记时返回 undefined。
+ */
+function homeFromMirrorPath(localPath: string): string | undefined {
+  const normalized = localPath.replaceAll('\\', '/')
+  const index = normalized.lastIndexOf('/dshb/mirrors/')
+  if (index <= 0) return undefined
+  return localPath.slice(0, index)
+}
+
+/**
+ * 与 dsh-session-persistence-jsonl 的 projectKey 逐字符一致：路径分隔符
+ * （'/'、'\'、':'）折叠为 '-'，安全字符原样保留，其余字符转 '~XXXX' 十六
+ * 进制转义；去掉前导 '-' 后截断到 251 字符并包上 '--'。旧实现按 '/' 切分
+ * 拼接，POSIX 典型路径结果相同，但 Windows 路径（':' 与 '\' 相邻）永远对不上。
+ */
+function projectKey(cwd: string): string {
+  let readable = ''
+  let separatorRun = false
+  for (const ch of cwd) {
+    if (ch === '/' || ch === '\\' || ch === ':') {
+      if (!separatorRun) readable += '-'
+      separatorRun = true
+    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
+      readable += ch
+      separatorRun = false
+    } else {
+      readable += `~${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`
+      separatorRun = false
+    }
+  }
+  return `--${(readable.replace(/^-+/, '') || 'root').slice(0, 251)}--`
+}
+
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   res.end(JSON.stringify(body))
@@ -310,7 +346,9 @@ export function registerSyncInternalRoutes(
           const body = await readJsonBody(req)
           const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
           const remotePath = typeof body?.remotePath === 'string' ? body.remotePath : ''
-          if (!sessionId.startsWith('session-') || !remotePath.startsWith('/')) {
+          // session 目录段由 dsh 的 encodeSegment 保证只含安全字符；这里同口径校验，
+          // 防止把任意路径段拼进磁盘路径。
+          if (!/^session-[A-Za-z0-9._-]*$/.test(sessionId) || !remotePath.startsWith('/')) {
             sendJson(res, 400, { ok: false, code: 'session-request-invalid', error: 'sessionId and remotePath are required' })
             return
           }
@@ -324,9 +362,9 @@ export function registerSyncInternalRoutes(
           }
           let payload: Buffer | undefined
           for (const mapping of mappings) {
-            const home = mapping.localPath.split('/dshb/mirrors/')[0]
-            if (home === mapping.localPath) continue
-            const sessionDir = join(home, 'sessions', `--${mapping.localPath.split('/').filter(Boolean).join('-')}--`, sessionId)
+            const home = homeFromMirrorPath(mapping.localPath)
+            if (home === undefined) continue
+            const sessionDir = join(home, 'sessions', projectKey(mapping.localPath), sessionId)
             try {
               const data = readFileSync(join(sessionDir, 'session.v4.jsonl.zstd'))
               // 文件是 zstd 分帧压缩的二进制（帧内可能含任意字节），不能按明文 JSONL 校验；

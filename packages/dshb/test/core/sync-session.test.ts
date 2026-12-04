@@ -552,6 +552,26 @@ describe('session sync', () => {
     expect(archived?.archived).toBe(true)
   })
 
+  it('does not tombstone a session whose file is temporarily unreadable', async () => {
+    const source = createEnvironment('source')
+    addSourceSession(source)
+    const unreadableId = addPlainSession(source, 'workspace-source', 'session-unreadable')
+    // 第一次导出让两个会话的同步记录落地。
+    await source.service.exportBundle()
+
+    // 模拟会话文件瞬时不可读（损坏/被外部删除/迁移中）：工作区成员与同步记录仍在。
+    source.persistence.sessions.delete(String(unreadableId))
+
+    const bundle = await source.service.exportBundle()
+
+    // 缺失的会话显式报告为 skipped，而不是被当作已删除传播给对端。
+    expect(bundle.skipped).toContainEqual({ sessionId: String(unreadableId), reason: 'session-file-unreadable' })
+    const record = Object.values(source.state.read().records)
+      .find((metadata) => metadata.localEntityId === String(unreadableId))
+    expect(record?.deleted).toBeFalsy()
+    expect(bundle.entries.some((entry) => entry.metadata.localEntityId === String(unreadableId) && entry.metadata.deleted)).toBe(false)
+  })
+
   it('marks imported copies of conflict-archived origins as archived in the catalog', async () => {
     const source = createEnvironment('source')
     const sourceId = addSourceSession(source)

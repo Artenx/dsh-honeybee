@@ -7,7 +7,9 @@ import { REMOTE_SYNC_HELPER_COMMAND } from '../../src/core/sync/remote-helper.js
 import { SyncFrameDecoder, encodeSyncControlFrame, encodeSyncDataFrame } from '../../src/core/sync/protocol.js'
 
 function helperSource(): string {
-  const match = /^node -e 'eval\(Buffer\.from\("([A-Za-z0-9+/=]+)","base64"\)\.toString\("utf8"\)\)'$/.exec(REMOTE_SYNC_HELPER_COMMAND)
+  // 双引号形态：POSIX sh、PowerShell 与 cmd.exe 都能正确剥离（单引号在
+  // cmd.exe 里不被剥离，会让 node 把引号当脚本内容解析而语法错误）。
+  const match = /^node -e "eval\(Buffer\.from\('([A-Za-z0-9+/=]+)','base64'\)\.toString\('utf8'\)\)"$/.exec(REMOTE_SYNC_HELPER_COMMAND)
   expect(match).not.toBeNull()
   return Buffer.from(match![1], 'base64').toString('utf8')
 }

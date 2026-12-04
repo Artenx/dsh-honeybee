@@ -257,7 +257,14 @@ interface WarmupWorldsLike {
 function warmupWorlds(ctx: Context, registry: NodeRegistry, bindings: WorkspaceBindingsStore): void {
   setImmediate(() => {
     void (async () => {
-      for (const b of bindings.list()) {
+      let list: ReturnType<WorkspaceBindingsStore['list']>
+      try {
+        list = bindings.list()
+      } catch (error) {
+        ctx.logger.warn('workspace bindings unavailable for warmup', error)
+        return
+      }
+      for (const b of list) {
         const node = registry.get(b.nodeId)
         if (!node || node.type === 'local-host') continue
         try {

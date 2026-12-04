@@ -684,12 +684,9 @@ export class SyncNodeService {
       if (activePaths?.has(binding.mirrorPath)) continue
       this.bindings.remove(binding.mirrorPath)
     }
-    if (this.registry.get(nodeId)) {
-      await this.registry.removeImported(nodeId)
-      this.disposeWorld?.(nodeId)
-    } else {
-      await this.registry.removeImported(nodeId)
-    }
+    // removeImported 对不存在的节点是幂等的；无论节点是否存在都要释放世界缓存。
+    await this.registry.removeImported(nodeId)
+    this.disposeWorld?.(nodeId)
   }
 
   private saveRecord(metadata: SyncRecordMetadata): void {

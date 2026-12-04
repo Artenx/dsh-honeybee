@@ -190,35 +190,54 @@ function mergeSessionSkipped(...reports: Array<readonly { sessionId: string; rea
  * （例如对端正被活跃使用的会话：边抓取边推进，快照必然落后）。剔除的条目
  * 由调用方计入 skippedSessions 并留待下次同步；对端仍在活跃的会话经远端
  * 会话通道（wss）实时展示，不依赖内容同步。
+ *
+ * 缺失条目还有一类确定性来源：导出端体积超限（session-payload-too-large）
+ * 或 cwd 不匹配（workspace-cwd-mismatch）的会话会进 skipped 报告而不是
+ * entries。这类条目按「单条跳过」处理（remoteSkipped），保留同批其余条目；
+ * 否则一个永远导不出去的会话会把整批会话一起饿死——每次同步都重复发生，
+ * 没有自愈路径。
  */
+function skippedSessionIdsOf(skipped: ReadonlyArray<{ sessionId: string; reason: string }>): Set<string> {
+  return new Set(skipped.map((item) => item.sessionId))
+}
+
 function partitionStaleSessionEntries(
   expectedEntries: readonly SyncSessionManifestEntry[],
   selectedEntries: readonly SyncSessionEntry[],
-): { retained: SyncSessionEntry[]; stale: Array<{ key: string; fields: string; detail: string }> } {
+  skippedSessionIds?: ReadonlySet<string>,
+): { retained: SyncSessionEntry[]; stale: Array<{ key: string; fields: string; detail: string }>; remoteSkipped: number } {
   const expected = new Map(expectedEntries.map((entry) => [syncSessionEntryKey(entry), entry]))
   const selected = new Map(selectedEntries.map((entry) => [syncSessionEntryKey(entry), entry]))
   const retained: SyncSessionEntry[] = []
   const stale: Array<{ key: string; fields: string; detail: string }> = []
-  if (selected.size !== selectedEntries.length || selected.size !== expected.size) {
-    for (const [key, expectedEntry] of expected) {
-      if (!selected.has(key)) stale.push({ key, fields: 'entry-missing', detail: '' })
-    }
-    for (const key of selected.keys()) {
-      if (!expected.has(key)) stale.push({ key, fields: 'unexpected-entry', detail: '' })
-    }
-    return { retained: [], stale }
+  let remoteSkipped = 0
+  if (selected.size !== selectedEntries.length) {
+    for (const key of expected.keys()) stale.push({ key, fields: 'entry-missing', detail: '' })
+    for (const key of selected.keys()) stale.push({ key, fields: 'unexpected-entry', detail: '' })
+    return { retained: [], stale, remoteSkipped }
   }
+  for (const key of selected.keys()) {
+    if (!expected.has(key)) stale.push({ key, fields: 'unexpected-entry', detail: '' })
+  }
+  // 快照里出现了 manifest 之外的条目：清单已整体过期，按批剔除（瞬时性，
+  // 下次同步会重新拉 manifest，不会永久卡住）。
+  if (stale.length > 0) return { retained: [], stale, remoteSkipped }
   for (const [key, expectedEntry] of expected) {
     const metadata = expectedEntry.metadata
     const currentEntry = selected.get(key)
-    const current = currentEntry?.metadata
-    const eventSummary = currentEntry?.eventDelta
+    if (!currentEntry) {
+      if (skippedSessionIds?.has(String(metadata.localEntityId))) remoteSkipped += 1
+      else stale.push({ key, fields: 'entry-missing', detail: '' })
+      continue
+    }
+    const current = currentEntry.metadata
+    const eventSummary = currentEntry.eventDelta
       ? {
           eventCount: currentEntry.eventDelta.fullEventCount,
           eventDigest: currentEntry.eventDelta.fullEventDigest,
           inheritedEventCount: currentEntry.inheritedEventCount,
         }
-      : currentEntry?.events
+      : currentEntry.events
         ? {
             eventCount: currentEntry.events.length,
             eventDigest: sessionEventListDigest(currentEntry.events),
@@ -228,21 +247,18 @@ function partitionStaleSessionEntries(
     const hasExpectedEventSummary = expectedEntry.eventCount !== undefined || expectedEntry.eventDigest !== undefined ||
       expectedEntry.inheritedEventCount !== undefined
     const expectedWorkspace = metadata.workspaceOrigin
-    const currentWorkspace = current?.workspaceOrigin
+    const currentWorkspace = current.workspaceOrigin
     const mismatches: string[] = []
-    if (!current) mismatches.push('entry-missing')
-    else {
-      if (current.localEntityId !== metadata.localEntityId) mismatches.push('localEntityId')
-      if (compareSyncRevision(current.revision, metadata.revision) !== 0) mismatches.push('revision')
-      if (current.contentDigest !== metadata.contentDigest) mismatches.push('contentDigest')
-      if (current.stateDigest !== metadata.stateDigest) mismatches.push('stateDigest')
-      if (Boolean(current.deleted) !== Boolean(metadata.deleted)) mismatches.push('deleted')
-      if (expectedWorkspace?.originInstanceId !== currentWorkspace?.originInstanceId ||
-        expectedWorkspace?.originEntityId !== currentWorkspace?.originEntityId) mismatches.push('workspaceOrigin')
-      if (hasExpectedEventSummary && (!eventSummary || eventSummary.eventCount !== expectedEntry.eventCount ||
-        eventSummary.eventDigest !== expectedEntry.eventDigest || eventSummary.inheritedEventCount !== expectedEntry.inheritedEventCount)) {
-        mismatches.push('eventSummary')
-      }
+    if (current.localEntityId !== metadata.localEntityId) mismatches.push('localEntityId')
+    if (compareSyncRevision(current.revision, metadata.revision) !== 0) mismatches.push('revision')
+    if (current.contentDigest !== metadata.contentDigest) mismatches.push('contentDigest')
+    if (current.stateDigest !== metadata.stateDigest) mismatches.push('stateDigest')
+    if (Boolean(current.deleted) !== Boolean(metadata.deleted)) mismatches.push('deleted')
+    if (expectedWorkspace?.originInstanceId !== currentWorkspace?.originInstanceId ||
+      expectedWorkspace?.originEntityId !== currentWorkspace?.originEntityId) mismatches.push('workspaceOrigin')
+    if (hasExpectedEventSummary && (!eventSummary || eventSummary.eventCount !== expectedEntry.eventCount ||
+      eventSummary.eventDigest !== expectedEntry.eventDigest || eventSummary.inheritedEventCount !== expectedEntry.inheritedEventCount)) {
+      mismatches.push('eventSummary')
     }
     if (mismatches.length > 0) {
       const detail = current && hasExpectedEventSummary
@@ -252,9 +268,9 @@ function partitionStaleSessionEntries(
       stale.push({ key, fields: mismatches.join(','), detail })
       continue
     }
-    if (currentEntry) retained.push(currentEntry)
+    retained.push(currentEntry)
   }
-  return { retained, stale }
+  return { retained, stale, remoteSkipped }
 }
 
 function sessionEventPrefixesFor(
@@ -470,7 +486,8 @@ export class SyncCoordinator {
               if (fetched.instanceId !== remoteManifest.instanceId) {
                 throw new SyncCoordinatorError('protocol-invalid', '远端会话内容与 manifest 实例不一致')
               }
-              const pullPartition = partitionStaleSessionEntries(chunkManifest, fetched.entries)
+              const pullPartition = partitionStaleSessionEntries(
+                chunkManifest, fetched.entries, skippedSessionIdsOf(fetched.skipped))
               staleSessionCount += pullPartition.stale.length
               remoteSkippedReports.push(fetched.skipped)
               if (pullPartition.stale.length > 0) {
@@ -504,7 +521,8 @@ export class SyncCoordinator {
                 if (fullRemoteEntries.instanceId !== remoteManifest.instanceId) {
                   throw new SyncCoordinatorError('protocol-invalid', '远端会话内容与 manifest 实例不一致')
                 }
-                const pullRetryPartition = partitionStaleSessionEntries(chunkManifest, fullRemoteEntries.entries)
+                const pullRetryPartition = partitionStaleSessionEntries(
+                  chunkManifest, fullRemoteEntries.entries, skippedSessionIdsOf(fullRemoteEntries.skipped))
                 staleSessionCount += pullRetryPartition.stale.length
                 remoteSkippedReports.push(fullRemoteEntries.skipped)
                 fullRemoteEntries.entries = pullRetryPartition.retained
@@ -557,7 +575,8 @@ export class SyncCoordinator {
                 { sharedObjects: useSharedObjects, deferredObjects: useObjectStream },
               )
               this.throwIfStopped(signal)
-              const pushPartition = partitionStaleSessionEntries(chunkManifest, exported.entries)
+              const pushPartition = partitionStaleSessionEntries(
+                chunkManifest, exported.entries, skippedSessionIdsOf(exported.skipped))
               staleSessionCount += pushPartition.stale.length
               if (pushPartition.stale.length > 0) {
                 exported = { ...exported, entries: pushPartition.retained }
@@ -591,7 +610,8 @@ export class SyncCoordinator {
                   [],
                   { sharedObjects: wireBundle.objects !== undefined, deferredObjects: false },
                 )
-                const pushRetryPartition = partitionStaleSessionEntries(chunkManifest, fullLocalEntries.entries)
+                const pushRetryPartition = partitionStaleSessionEntries(
+                  chunkManifest, fullLocalEntries.entries, skippedSessionIdsOf(fullLocalEntries.skipped))
                 staleSessionCount += pushRetryPartition.stale.length
                 fullLocalEntries.entries = pushRetryPartition.retained
                 const skippedReport = firstChunk ? mergeSessionSkipped(localManifest.skipped, fullLocalEntries.skipped) : fullLocalEntries.skipped

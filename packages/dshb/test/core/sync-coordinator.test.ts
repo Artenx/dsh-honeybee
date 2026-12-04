@@ -655,6 +655,156 @@ describe('sync coordinator', () => {
     expect(test.progress.at(-1)?.lastResult).toMatchObject({ staleSkippedSessions: 1 })
   })
 
+  it('imports the rest of the chunk when the remote deterministically skips one entry', async () => {
+    const sessionPeer: SyncPeerView = { ...peer, syncSessions: true }
+    // 场景：manifest 里有两个会话，entries 只返回了一个，另一个在对端导出
+    // 时体积超限（session-payload-too-large）——确定性的跳过，不是并发变化。
+    // 修复前：整个批被当作 stale 丢弃，同批其余会话每次同步都被饿死。
+    const makeFullEntry = (originInstanceId: string, originEntityId: string, digestSeed: string, eventCount: number): SyncSessionEntry => {
+      const workspace = {
+        originInstanceId: remoteInstanceId,
+        originWorkspaceId: 'ws-1',
+        nodeOrigin: { originInstanceId: remoteInstanceId, originEntityId: 'node-a' },
+        remotePath: '/tmp/work',
+        title: 'Work',
+      }
+      const events = Array.from({ length: eventCount }, (_, i) => ({ seq: i, id: `${digestSeed}-e${i}`, type: 'model/selection', role: 'user', source: { kind: 'user' } })) as never
+      return {
+        metadata: {
+          kind: 'session',
+          originInstanceId,
+          originEntityId,
+          localEntityId: originEntityId,
+          revision: { physicalTimeMs: 100, logicalCounter: 0, writerInstanceId: remoteInstanceId },
+          contentDigest: sessionEventDigest({ version: 4, id: originEntityId } as never, 0, events as never, workspace as never, undefined, [], undefined),
+          stateDigest: sessionStateDigest({ ...workspace, contentDigest: workspaceDigest(workspace), revision: { physicalTimeMs: 100, logicalCounter: 0, writerInstanceId: remoteInstanceId } } as never, 0, false, false),
+        },
+        sourceLocalSessionId: originEntityId,
+        header: { version: 4, id: originEntityId } as never,
+        inheritedEventCount: 0,
+        events,
+        workspace: {
+          ...workspace,
+          contentDigest: workspaceDigest(workspace),
+          revision: { physicalTimeMs: 100, logicalCounter: 0, writerInstanceId: remoteInstanceId },
+        } as never,
+        workspacePosition: 0,
+        archived: false,
+        pinned: false,
+        objects: [],
+      }
+    }
+    const importable = makeFullEntry(remoteInstanceId, 'session-importable', 'c', 3)
+    const skippedEntry = makeFullEntry(remoteInstanceId, 'session-too-large', 'f', 0)
+    const remoteManifest = makeSyncSessionManifest(remoteInstanceId, [
+      { metadata: importable.metadata },
+      { metadata: skippedEntry.metadata },
+    ])
+    const sessions = {
+      exportManifest: vi.fn(async () => makeSyncSessionManifest(localInstanceId, [])),
+      applyBundle: vi.fn(async () => ({ created: 1, updated: 0, archived: 0, deleted: 0, skipped: 1, unmapped: 1 })),
+    }
+    const test = fakeCoordinator([], [], {
+      fetchNodeManifest: vi.fn(async () => ({
+        protocolVersion: 1,
+        instanceId: remoteInstanceId,
+        records: [],
+        capabilities: [SYNC_SESSION_MANIFEST_CAPABILITY],
+      })),
+      fetchSessionManifest: vi.fn(async () => remoteManifest),
+      fetchSessionEntries: vi.fn(async () => makeSyncSessionBundle(
+        remoteInstanceId,
+        [importable],
+        [{ sessionId: 'session-too-large', reason: 'session-payload-too-large' }],
+      )),
+    }, sessionPeer, sessions as unknown as SyncSessionService)
+
+    const result = await test.coordinator.run(peer.id)
+
+    expect(result.importedSessions).toBe(1)
+    expect(result.skippedSessions).toBe(1)
+    expect(sessions.applyBundle).toHaveBeenCalledTimes(1)
+    const applied = sessions.applyBundle.mock.calls[0]![0] as ReturnType<typeof makeSyncSessionBundle>
+    expect(applied.entries).toHaveLength(1)
+    expect(applied.entries[0]?.metadata.localEntityId).toBe('session-importable')
+    expect(applied.skipped).toContainEqual({ sessionId: 'session-too-large', reason: 'session-payload-too-large' })
+    expect(test.progress.at(-1)?.lastResult).not.toHaveProperty('staleSkippedSessions')
+  })
+
+  it('pushes the rest of the chunk when the local export deterministically skips one entry', async () => {
+    const sessionPeer: SyncPeerView = { ...peer, syncSessions: true }
+    const makeFullEntry = (originInstanceId: string, originEntityId: string, digestSeed: string, eventCount: number): SyncSessionEntry => {
+      const workspace = {
+        originInstanceId: localInstanceId,
+        originWorkspaceId: 'ws-1',
+        nodeOrigin: { originInstanceId: localInstanceId, originEntityId: 'node-a' },
+        remotePath: '/tmp/work',
+        title: 'Work',
+      }
+      const events = Array.from({ length: eventCount }, (_, i) => ({ seq: i, id: `${digestSeed}-e${i}`, type: 'model/selection', role: 'user', source: { kind: 'user' } })) as never
+      return {
+        metadata: {
+          kind: 'session',
+          originInstanceId,
+          originEntityId,
+          localEntityId: originEntityId,
+          revision: { physicalTimeMs: 100, logicalCounter: 0, writerInstanceId: localInstanceId },
+          contentDigest: sessionEventDigest({ version: 4, id: originEntityId } as never, 0, events as never, workspace as never, undefined, [], undefined),
+          stateDigest: sessionStateDigest({ ...workspace, contentDigest: workspaceDigest(workspace), revision: { physicalTimeMs: 100, logicalCounter: 0, writerInstanceId: localInstanceId } } as never, 0, false, false),
+        },
+        sourceLocalSessionId: originEntityId,
+        header: { version: 4, id: originEntityId } as never,
+        inheritedEventCount: 0,
+        events,
+        workspace: {
+          ...workspace,
+          contentDigest: workspaceDigest(workspace),
+          revision: { physicalTimeMs: 100, logicalCounter: 0, writerInstanceId: localInstanceId },
+        } as never,
+        workspacePosition: 0,
+        archived: false,
+        pinned: false,
+        objects: [],
+      }
+    }
+    const exportable = makeFullEntry(localInstanceId, 'session-exportable', 'c', 3)
+    const skippedEntry = makeFullEntry(localInstanceId, 'session-too-large', 'f', 0)
+    const localManifest = makeSyncSessionManifest(localInstanceId, [
+      { metadata: exportable.metadata },
+      { metadata: skippedEntry.metadata },
+    ])
+    const remoteManifest = makeSyncSessionManifest(remoteInstanceId, [])
+    const applySessionBundle = vi.fn(async () => ({ created: 0, updated: 1, archived: 0, deleted: 0, skipped: 1, unmapped: 0 }))
+    const sessions = {
+      exportManifest: vi.fn(async () => localManifest),
+      exportEntries: vi.fn(async () => makeSyncSessionBundle(
+        localInstanceId,
+        [exportable],
+        [{ sessionId: 'session-too-large', reason: 'session-payload-too-large' }],
+      )),
+      applyBundle: vi.fn(),
+    }
+    const test = fakeCoordinator([], [], {
+      fetchNodeManifest: vi.fn(async () => ({
+        protocolVersion: 1,
+        instanceId: remoteInstanceId,
+        records: [],
+        capabilities: [SYNC_SESSION_MANIFEST_CAPABILITY],
+      })),
+      fetchSessionManifest: vi.fn(async () => remoteManifest),
+      applySessionBundle,
+    }, sessionPeer, sessions as unknown as SyncSessionService)
+
+    const result = await test.coordinator.run(peer.id)
+
+    expect(result.exportedSessions).toBe(1)
+    expect(applySessionBundle).toHaveBeenCalledTimes(1)
+    const pushed = applySessionBundle.mock.calls[0]![1] as ReturnType<typeof makeSyncSessionBundle>
+    expect(pushed.entries).toHaveLength(1)
+    expect(pushed.entries[0]?.metadata.localEntityId).toBe('session-exportable')
+    expect(pushed.skipped).toContainEqual({ sessionId: 'session-too-large', reason: 'session-payload-too-large' })
+  })
+
   it('retries a local delta prefix mismatch with complete selected entries', async () => {
     const sessionPeer = { ...peer, direction: 'pull' as const, syncSessions: true }
     const remoteEntry = deletedSessionEntry(remoteInstanceId, 'remote-deleted')

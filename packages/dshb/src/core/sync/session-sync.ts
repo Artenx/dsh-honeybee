@@ -2462,7 +2462,14 @@ export class SyncSessionService {
         const descriptor = getWorkspaceDescriptor(workspace, binding, nodeOrigin, currentSession?.workspaceOrigin)
         const catalogWorkspace = collectWorkspace(descriptor)
         const snapshot = await persistence.stat(makeSessionId(sessionId))
-        if (!snapshot) continue
+        if (!snapshot) {
+          // 会话文件瞬时不可读（损坏/被外部删除/迁移中）：绝不落入底部墓碑
+          // 清扫——否则本次同步会把「删除」传播给对端。记为 skipped 并
+          // 保留记录，待文件恢复后继续同步。
+          preservedLocalIds.add(sessionId)
+          skipped.push({ sessionId, reason: 'session-file-unreadable' })
+          continue
+        }
         if (snapshot.formatStatus === 'migration-required') {
           throw new SyncSessionError('session-format', '会话格式需要由当前 DSH 版本迁移')
         }
@@ -2622,7 +2629,12 @@ export class SyncSessionService {
       const descriptor = getWorkspaceDescriptor(workspace, binding, nodeOrigin, archivedMetadata?.workspaceOrigin)
       const catalogWorkspace = collectWorkspace(descriptor)
       const snapshot = await persistence.stat(makeSessionId(archive.localSessionId))
-      if (!snapshot) continue
+      if (!snapshot) {
+        // 归档文件不可读：显式报告为 skipped，对端才能按「单条跳过」处理，
+        // 而不是因条目缺失把整批归档判为 stale 反复饿死。
+        skipped.push({ sessionId: archive.localSessionId, reason: 'session-file-unreadable' })
+        continue
+      }
       let exported: SessionExportResult | undefined
       try {
         exported = await this.exportSessionEntry(
