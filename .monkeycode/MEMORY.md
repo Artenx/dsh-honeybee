@@ -214,3 +214,13 @@ Entries discovered by the Agent during task execution should follow this format:
   - 通用教训：dshb 引用上游 hashed class（1gdtu_/4qrvp_/7KE1Ra_ 等）的规则在上游升级后会静默失效（0.2.2 实测 23 个选择器 21 个 0 命中），排障时先在真实 DOM 上 querySelectorAll 数命中再谈冲突；凡基于上游布局结构的覆盖（grid 列、绝对定位、z-index）必须做能力探测而非写死
   - headless Chrome 无法复现该 bug 的原因：MOBILE_QUERY=`(max-width:1023px) and (pointer:coarse)`，headless 报 pointer:fine，dshb 抽屉标记根本没打上（CDP setEmulatedMedia 不支持 pointer 特性，模拟粗指针无效）；真机差异要靠 dshb-debug 面板（#dshb-debug，含 layout 转储）在真机上取证
   - 193 dshb 增量部署流程（0.1.49/0.1.50 实测）：本地 `tar czf lib cordis.patch.yml package.json` → scp 到 /tmp → 服务器校验旧版本号 → `cp -a` 备份到 /root/dshb-backup-* → tar 解压覆盖 `/home/mt/.dsh/profiles/web/node_modules/@artenx/dshb` → chown 1001:1001 lib → docker restart dsh → 轮询 /api/dshb/sync/peers 健康检查；npm staged 发布（pnpm --filter @artenx/dshb publish --no-git-checks）需 npmjs.com 审批后 latest 才生效，急用时走增量部署。**坑（0.1.51 实测）**：tar 覆盖后 profile 清单仍留旧版本（dependencies/pnpm-lock.yaml），日常依赖 reconcile 按锁文件跑 pnpm install 会把 node_modules 回滚到旧版（本次 0.1.51→0.1.18，且旧版 engines 与 dsh 0.2.2-rc.1 不兼容、重启即被 startup 拒载）；插件 UI 显示的版本读 profile 依赖声明而非 node_modules 实际内容。部署后必须 `docker exec dsh dsh plugin --profile web add @artenx/dshb@<ver>` 正规升级使 dependencies/lock/node_modules 三者一致并重启验证 `dsh plugin --profile web list` 无 incompatible 告警
+
+[Project Knowledge Summary]
+- Date: 2026-12-04
+- Context: Agent 按用户要求把 193 服务器上的 DSH 核心与 DSHB 插件升级到最新版
+- Category: Operations & Deployment
+- Instructions:
+  - 193 的 DSH 跑在 docker 容器 `dsh`（宿主端口 13080→容器 3080），镜像 tag 会滞后于容器内实际安装版本；核心升级用 `docker exec -u root dsh npm install -g --prefix /usr/local @deepseek-ai/dsh@<ver>`（注意容器内 `/usr/bin/npm` 可能用 node22 执行，但服务运行时走 `/usr/local/bin/node` v24.9.0，满足 dsh ≥24.9.0）
+  - 插件升级/卸载用 `docker exec -u 1001:1001 dsh sh -lc 'cd /home/mt && dsh plugin --profile web add|remove <pkg>[@ver]'`，之后 `docker restart dsh`；健康检查：`curl 127.0.0.1:13080/` 返回 200、`curl -H 'Host: 127.0.0.1:3080' .../api/dshb/sync/peers` 返回 `{"ok":true,...}`、日志出现 `dsh web: http://127.0.0.1:3079/?token=...`
+  - dsh 升级到新 rc 后，严格 peer 版本门会拒载仅声明支持旧 rc 子包的插件（实测 dsh-codex-subscription@3.2.6 只到 0.2.2-rc.1，rc.5 下被拒）；改核心前先看 `dsh plugin --profile web list` 的 incompatible 告警，按用户决定卸载或升级对应插件
+  - 升级前备份 profile 的 package.json/pnpm-lock.yaml/pnpm-workspace.yaml 与 node_modules/@artenx/dshb 到 `/root/dshb-backup-<stamp>`；不要用 `docker commit` 做备份（实测 >10 分钟仍不结束，直接 npm 回滚更快）

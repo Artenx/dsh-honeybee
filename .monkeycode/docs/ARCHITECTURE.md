@@ -36,6 +36,12 @@ packages/dshb/test/ # Vitest 测试
 **职责**：节点档案、凭据引用、工作区绑定、健康状态与管理 API。
 **位置**：`packages/dshb/src/core/`
 
+### Sidebar Workspace Node Badge
+
+**职责**：在左侧边栏的 DSH 原生工作区行内显示所属工作节点的云朵图标，并通过颜色表达节点类型与状态；悬浮或键盘焦点展示节点全名、类型、在线状态和远端路径。
+**位置**：`packages/dshb/src/client/workspace-node-badge.ts`、`packages/dshb/src/client/workspace-node-badge-model.ts`。
+**接入点**：客户端入口安装 DOM 装饰器；节点或绑定变更后通过 `dshb:nodes-changed`、`dshb:workspace-bindings-changed` 与 `dshb:sync-peers-changed` 事件刷新。归属解析优先使用 `workspaceId` 精确匹配，未命中时使用规范化后的镜像路径精确匹配。
+
 ### Execution Router
 
 **职责**：根据工作区镜像根将文件、shell、subprocess 和终端操作路由到相应节点。
@@ -59,6 +65,9 @@ graph TD
     Core --> PeerAPI["Sync peer API"]
     Client --> PeerUI["工作节点同步设置"]
     PeerUI --> PeerAPI
+    Client --> Badge["Workspace Node Badge"]
+    Badge --> Nodes
+    Badge --> Bindings
     Core --> Router["Execution Router"]
     Router --> SSH["SSH Execution World"]
     Router --> Docker["Docker Execution World"]

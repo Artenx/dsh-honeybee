@@ -28,7 +28,7 @@ describe('single-package distribution', () => {
       devDependencies: Record<string, string>
     }
 
-    expect(pkg.version).toBe('0.1.56')
+    expect(pkg.version).toBe('0.1.57')
     expect(pkg.dsh.compatibility.dshReleases).toBe(pkg.engines.dsh)
     expect(pkg.engines.dsh).toContain('>=0.2.2-rc.1 <0.2.3')
     for (const [name, range] of Object.entries(pkg.peerDependencies)) {
@@ -77,6 +77,20 @@ describe('single-package distribution', () => {
     expect(client).toContain('dshb-remote-catalog')
     expect(client).toContain('/api/dshb/sync/peers/')
     expect(client).toContain('data-dshb-remote-overlay')
+  })
+
+  it('ships the sidebar workspace node badge and refresh hooks', () => {
+    const client = read('../lib/client.js')
+    expect(client).toContain('data-dshb-workspace-node-badge')
+    expect(client).toContain('/api/dshb/nodes')
+    expect(client).toContain('/api/dshb/workspaces')
+    expect(client).toContain('dshb:workspace-bindings-changed')
+  })
+
+  it('ships the menu anchor fallback for older browsers', () => {
+    const client = read('../lib/client.js')
+    expect(client).toContain('data-dshb-menu-positioned')
+    expect(client).toContain('position-anchor')
   })
 
   it('yields the mobile drawer to the upstream native drawer (dsh >= 0.2.2)', () => {

@@ -4,6 +4,16 @@
 
 节点类型为 `local-host`、`local-docker`、`remote-ssh` 和 `remote-docker`。节点档案由 `NodeRegistry` 管理；秘密载荷通过 DSH credentials 保存，节点 API 只暴露存在性标识。
 
+## 侧栏工作区节点标识
+
+侧栏节点徽标复用现有接口，不新增服务端端点：
+
+- `GET /api/dshb/nodes`：提供节点 ID、名称、类型、在线状态、供给状态与同步标记。
+- `GET /api/dshb/workspaces`：提供 `mirrorPath`、`nodeId`、`remotePath` 与可选 `workspaceId` 绑定。
+- `ctx.workspaces.list`：提供侧栏工作区的 `workspaceId` 与路径快照。
+
+归属解析优先匹配 `workspaceId`，未命中时使用规范化后的镜像路径精确匹配。多条匹配显示冲突，绑定节点缺失显示失效，未绑定工作区保持原样。节点或绑定变更通过 `dshb:nodes-changed`、`dshb:workspace-bindings-changed` 与 `dshb:sync-peers-changed` 事件通知客户端刷新。
+
 ## 同步 Peer
 
 `SyncPeer` 记录非秘密连接配置和该 peer 的同步策略：

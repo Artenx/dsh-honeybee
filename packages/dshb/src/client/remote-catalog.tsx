@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactElement } from 'react'
 import { RemoteSessionOverlay, REMOTE_CATALOG_PANEL_STYLE } from './remote-session.js'
+import { eligibleRemoteCatalogPeers } from './remote-catalog-model.js'
 
 /**
  * 侧栏「远端」入口：目录浮层展示各同步 peer 的远端工作区/会话清单
@@ -41,7 +42,7 @@ interface PeerView {
   id: string
   name: string
   enabled: boolean
-  mode?: string
+  mode?: 'full' | 'metadata'
   syncSessions?: boolean
 }
 
@@ -186,7 +187,7 @@ interface SlotsLike {
 }
 
 /** 侧栏 footer 的「远端」按钮：打开远端目录浮层。 */
-function RemoteCatalogButton(): ReactElement {
+function RemoteCatalogButton(): ReactElement | null {
   const [open, setOpen] = useState(false)
   const [peers, setPeers] = useState<PeerView[]>([])
   const loadPeers = useCallback(async (): Promise<void> => {
@@ -197,8 +198,16 @@ function RemoteCatalogButton(): ReactElement {
     } catch {}
   }, [])
   useEffect(() => {
+    void loadPeers()
+    const onPeersChanged = (): void => { void loadPeers() }
+    window.addEventListener('dshb:sync-peers-changed', onPeersChanged)
+    return () => window.removeEventListener('dshb:sync-peers-changed', onPeersChanged)
+  }, [loadPeers])
+  useEffect(() => {
     if (open) void loadPeers()
   }, [open, loadPeers])
+  const eligiblePeers = eligibleRemoteCatalogPeers(peers)
+  if (eligiblePeers.length === 0) return null
   return (
     <>
       <style>{REMOTE_CATALOG_PANEL_STYLE}</style>
@@ -214,7 +223,7 @@ function RemoteCatalogButton(): ReactElement {
           <path d="M2 6.5h12M2 9.5h12M8 1.9c-1.8 1.7-2.8 3.8-2.8 6.1s1 4.4 2.8 6.1c1.8-1.7 2.8-3.8 2.8-6.1s-1-4.4-2.8-6.1Z" stroke="currentColor" strokeWidth="1.2" />
         </svg>
       </button>
-      {open ? <CatalogPanel peers={peers} onClose={() => setOpen(false)} /> : null}
+      {open ? <CatalogPanel peers={eligiblePeers} onClose={() => setOpen(false)} /> : null}
     </>
   )
 }

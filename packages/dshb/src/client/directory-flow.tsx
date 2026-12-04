@@ -181,6 +181,7 @@ export function DirectoryFlowOccupant(props: DirectoryFlowOwnerProps): ReactElem
           return
         }
         pickedPath = data.mirrorPath
+        window.dispatchEvent(new Event('dshb:workspace-bindings-changed'))
       }
       props.onPicked(pickedPath)
       if (pendingInstruction !== undefined && pendingInstruction.trim()) {

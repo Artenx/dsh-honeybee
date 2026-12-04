@@ -17,6 +17,9 @@ pnpm test
 # 运行节点、会话、离线归档、协议、host-key、peer 和表单定向测试
 pnpm exec vitest run packages/dshb/test/core/sync-*.test.ts packages/dshb/test/core/workspace-instructions.test.ts packages/dshb/test/client
 
+# 运行侧栏工作区节点徽标模型测试
+pnpm exec vitest run packages/dshb/test/client/workspace-node-badge.test.ts
+
 # 运行 TypeScript 类型检查
 pnpm --filter @artenx/dshb run typecheck
 ```

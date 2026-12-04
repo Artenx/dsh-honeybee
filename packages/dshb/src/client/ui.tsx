@@ -6,10 +6,12 @@ import type { CSSProperties, ReactElement } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { DirectoryFlowOccupant } from './directory-flow.js'
 import { installMobile } from './mobile.js'
+import { installMenuAnchorFallback } from './menu-anchor-fallback.js'
 import { registerWorkspaceInstructionMenu } from './workspace-instruction-menu.js'
 import { installRemoteCatalogEntry } from './remote-catalog.js'
 import { installRemoteSessionEntry } from './remote-session.js'
 import { installRemoteWorkspacesSection } from './remote-workspaces.js'
+import { installWorkspaceNodeBadges } from './workspace-node-badge.js'
 import { openRemoteSessionFromHash } from './remote-session-bootstrap.js'
 import { SyncPeersSection } from './sync-peers.js'
 import { SyncOfflineSection } from './sync-offline.js'
@@ -166,7 +168,10 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
     if (n) setTimeout(() => setNotice(undefined), 6000)
   }, [])
 
-  const reload = useCallback(() => setReloadKey((k) => k + 1), [])
+  const reload = useCallback(() => {
+    setReloadKey((k) => k + 1)
+    window.dispatchEvent(new Event('dshb:nodes-changed'))
+  }, [])
 
   useEffect(() => {
     void (async () => {
@@ -684,12 +689,14 @@ export function apply(ctx: ClientContext): void {
    document.head.appendChild(globalStyle)
 
   installMobile(ctx)
+  installMenuAnchorFallback()
 
   // 远端会话定位引导：本地端经 relay 以 #dshb-session=<id> 打开远端首页时，
   // 对端 dshb 在自己的客户端里读取 hash 并调用 uiWorkspace.openSession。
   openRemoteSessionFromHash(ctx)
 
   registerWorkspaceInstructionMenu(ctx)
+  installWorkspaceNodeBadges(ctx)
 
   ctx.plugin({
     inject: ['slots'],

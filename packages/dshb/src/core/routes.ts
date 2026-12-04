@@ -261,6 +261,10 @@ export async function registerNodeRoutes(
               docker: body.docker as never,
               secrets: body.secrets as never,
             })
+            const sshWorlds = ctx.get('dshbSshWorlds') as { remove?: (id: string) => void } | undefined
+            const dockerWorlds = ctx.get('dshbDockerWorlds') as { remove?: (id: string) => void } | undefined
+            sshWorlds?.remove?.(resourceId)
+            dockerWorlds?.remove?.(resourceId)
             const provision = maybeProvision(ctx, node)
             sendJson(res, 200, { ok: true, node: { ...node, hasSecret: await registry.hasSecret(node.id) }, provisioning: provision })
           } catch (err) {
