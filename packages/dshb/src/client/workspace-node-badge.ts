@@ -1,5 +1,6 @@
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import {
+  isRemoteNodeType,
   nodeBadgeDetails,
   nodeBadgeTone,
   resolveWorkspaceNodeBadge,
@@ -99,6 +100,30 @@ function badgeContent(state: WorkspaceNodeBadgeState): { icon: string; label: st
   return { icon: '', label: '' }
 }
 
+function directRowChild(row: HTMLElement, classPart: string): HTMLElement | undefined {
+  return Array.from(row.children).find(
+    (child): child is HTMLElement => child instanceof HTMLElement && child.className.includes(classPart),
+  )
+}
+
+function replaceWorkspaceFolder(state: WorkspaceNodeBadgeState): boolean {
+  return state.kind === 'bound' && isRemoteNodeType(state.node.type)
+}
+
+function hideWorkspaceFolder(row: HTMLElement): void {
+  const folder = directRowChild(row, 'folder')
+  if (!folder) return
+  folder.setAttribute('data-dshb-workspace-folder-hidden', '')
+  folder.style.setProperty('display', 'none', 'important')
+}
+
+function restoreWorkspaceFolder(row: HTMLElement): void {
+  const folder = directRowChild(row, 'folder')
+  if (!folder) return
+  folder.removeAttribute('data-dshb-workspace-folder-hidden')
+  folder.style.removeProperty('display')
+}
+
 function badgeSignature(state: WorkspaceNodeBadgeState): string {
   if (state.kind === 'unbound') return 'unbound'
   if (state.kind === 'missing-node') return JSON.stringify(['missing-node', state.nodeId, state.binding.mirrorPath, state.binding.remotePath])
@@ -178,19 +203,32 @@ export function installWorkspaceNodeBadges(ctx: ClientContext): () => void {
   const applyRowBadge = (row: HTMLElement, state: WorkspaceNodeBadgeState): void => {
     const existing = row.querySelector<HTMLElement>(`:scope > [${BADGE_ATTRIBUTE}]`)
     if (state.kind === 'unbound') {
+      restoreWorkspaceFolder(row)
       if (existing && activeBadge === existing) hideTooltip()
       existing?.remove()
       row.removeAttribute(SIGNATURE_ATTRIBUTE)
       return
     }
 
-    const signature = badgeSignature(state)
-    if (existing && row.getAttribute(SIGNATURE_ATTRIBUTE) === signature) return
     const anchor = row.querySelector<HTMLElement>('[class*="projectText"]')
     if (!anchor || anchor.parentElement !== row) {
+      restoreWorkspaceFolder(row)
       if (existing && activeBadge === existing) hideTooltip()
       existing?.remove()
       row.removeAttribute(SIGNATURE_ATTRIBUTE)
+      return
+    }
+
+    const replaceFolder = replaceWorkspaceFolder(state)
+    const folder = directRowChild(row, 'folder')
+    const chevron = directRowChild(row, 'chevron')
+    const before = replaceFolder ? folder ?? chevron ?? anchor : anchor
+    if (replaceFolder) hideWorkspaceFolder(row)
+    else restoreWorkspaceFolder(row)
+
+    const signature = badgeSignature(state)
+    if (existing && row.getAttribute(SIGNATURE_ATTRIBUTE) === signature) {
+      if (existing.nextElementSibling !== before) row.insertBefore(existing, before)
       return
     }
 
@@ -236,7 +274,7 @@ export function installWorkspaceNodeBadges(ctx: ClientContext): () => void {
       }
     })
 
-    row.insertBefore(badge, anchor)
+    row.insertBefore(badge, before)
     row.setAttribute(SIGNATURE_ATTRIBUTE, signature)
     if (hadFocus) badge.focus()
   }
@@ -312,6 +350,10 @@ export function installWorkspaceNodeBadges(ctx: ClientContext): () => void {
     tooltip?.remove()
     for (const badge of Array.from(document.querySelectorAll(`[${BADGE_ATTRIBUTE}]`))) badge.remove()
     for (const row of Array.from(document.querySelectorAll(`[${SIGNATURE_ATTRIBUTE}]`))) row.removeAttribute(SIGNATURE_ATTRIBUTE)
+    for (const folder of Array.from(document.querySelectorAll<HTMLElement>('[data-dshb-workspace-folder-hidden]'))) {
+      folder.removeAttribute('data-dshb-workspace-folder-hidden')
+      folder.style.removeProperty('display')
+    }
     style.remove()
   }
 }

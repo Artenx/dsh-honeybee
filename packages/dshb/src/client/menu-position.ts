@@ -20,8 +20,12 @@ export interface MenuPosition {
   top: number
 }
 
-export function shouldForceMenuPosition(side: MenuSide, supportsAnchorPositioning: boolean): boolean {
-  return !supportsAnchorPositioning || side === 'top'
+export function shouldForceMenuPosition(
+  side: MenuSide,
+  supportsAnchorPositioning: boolean,
+  forceAll = false,
+): boolean {
+  return forceAll || !supportsAnchorPositioning || side === 'top'
 }
 
 export function computeMenuPosition(

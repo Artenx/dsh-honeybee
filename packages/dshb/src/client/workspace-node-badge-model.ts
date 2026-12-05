@@ -34,6 +34,10 @@ export type WorkspaceNodeBadgeState =
 
 export type NodeBadgeTone = 'normal' | 'muted' | 'warning' | 'error'
 
+export function isRemoteNodeType(type: NodeBadgeNodeType): boolean {
+  return type === 'remote-ssh' || type === 'remote-docker'
+}
+
 export function normalizeWorkspacePath(path: string): string {
   const slashed = path.replace(/\\/g, '/')
   const collapsed = slashed.replace(/\/+/g, '/')

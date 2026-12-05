@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isRemoteNodeType,
   nodeBadgeDetails,
   nodeBadgeTone,
   nodeStatusLabel,
@@ -26,6 +27,13 @@ const binding = (overrides: Partial<NodeBadgeBinding> = {}): NodeBadgeBinding =>
 })
 
 describe('workspace node badge model', () => {
+  it('replaces the workspace folder icon only for remote node types', () => {
+    expect(isRemoteNodeType('remote-ssh')).toBe(true)
+    expect(isRemoteNodeType('remote-docker')).toBe(true)
+    expect(isRemoteNodeType('local-host')).toBe(false)
+    expect(isRemoteNodeType('local-docker')).toBe(false)
+  })
+
   it('normalizes POSIX and Windows paths for exact matching', () => {
     expect(normalizeWorkspacePath('/work//app/')).toBe('/work/app')
     expect(normalizeWorkspacePath('C:\\Work\\App\\')).toBe('c:/Work/App')

@@ -28,7 +28,7 @@ describe('single-package distribution', () => {
       devDependencies: Record<string, string>
     }
 
-    expect(pkg.version).toBe('0.1.57')
+    expect(pkg.version).toBe('0.1.58')
     expect(pkg.dsh.compatibility.dshReleases).toBe(pkg.engines.dsh)
     expect(pkg.engines.dsh).toContain('>=0.2.2-rc.1 <0.2.3')
     for (const [name, range] of Object.entries(pkg.peerDependencies)) {
@@ -85,12 +85,23 @@ describe('single-package distribution', () => {
     expect(client).toContain('/api/dshb/nodes')
     expect(client).toContain('/api/dshb/workspaces')
     expect(client).toContain('dshb:workspace-bindings-changed')
+    expect(client).toContain('data-dshb-workspace-folder-hidden')
+    expect(client).toMatch(/aria-haspopup=\\"menu\\"\]\[aria-expanded=\\"true\\"/)
   })
 
   it('ships the menu anchor fallback for older browsers', () => {
     const client = read('../lib/client.js')
     expect(client).toContain('data-dshb-menu-positioned')
     expect(client).toContain('position-anchor')
+  })
+
+  it('ships mobile safe-area, touch scrolling, and breakpoint refinements', () => {
+    const client = read('../lib/client.js')
+    expect(client).toContain('any-pointer: coarse')
+    expect(client).toContain('(max-width: 767px)')
+    expect(client).toContain('env(safe-area-inset-left')
+    expect(client).toContain('overscroll-behavior-x: contain')
+    expect(client).toContain('clamp(12px, 4vw, 20px)')
   })
 
   it('yields the mobile drawer to the upstream native drawer (dsh >= 0.2.2)', () => {

@@ -66,6 +66,8 @@ graph TD
 - 使用 `MutationObserver + requestAnimationFrame` 扫描 `[data-row-key^="workspace:"]`。
 - 跳过空 key `workspace:` 与 `[data-dshb-remote-workspaces]` 内部行。
 - 将徽标插入到工作区行的 `[class*="projectText"]` 之前，避免破坏上游标题布局。
+- 远程 SSH 与远程 Docker 节点：隐藏工作区行前部的 `[class*="folder"]` 槽位，并把云朵徽标插入该槽位；本地宿主与本地 Docker 节点保留目录图标，徽标仍插入标题之前。
+- 节点失效、未绑定或本地节点恢复目录图标；清理时移除所有 `data-dshb-workspace-folder-hidden` 标记与内联隐藏样式。
 - 使用行级签名保证幂等，签名不变时跳过 DOM 更新。
 - 徽标可聚焦，点击时阻止事件冒泡，保留工作区行的展开或折叠状态。
 - 共享一个 `role="tooltip"` 元素处理悬浮与焦点详情，并按视口边界钳制位置。
@@ -113,6 +115,8 @@ type WorkspaceNodeBadgeState =
 8. 节点或绑定接口加载失败时保留上一次成功数据。
 9. 徽标详情只使用非秘密字段。
 10. 组件清理后不再观察 DOM 或刷新数据。
+11. 远程节点工作区只显示一个前部云朵图标，目录图标在同槽位隐藏。
+12. 本地节点、未绑定与失效工作区显示原有目录图标。
 
 ## Error Handling
 

@@ -38,9 +38,15 @@ packages/dshb/test/ # Vitest 测试
 
 ### Sidebar Workspace Node Badge
 
-**职责**：在左侧边栏的 DSH 原生工作区行内显示所属工作节点的云朵图标，并通过颜色表达节点类型与状态；悬浮或键盘焦点展示节点全名、类型、在线状态和远端路径。
+**职责**：在左侧边栏的 DSH 原生工作区行内显示所属工作节点的云朵图标；远程 SSH/Docker 工作区用云朵替换目录图标，本地节点保留目录图标。悬浮或键盘焦点展示节点全名、类型、在线状态和远端路径。
 **位置**：`packages/dshb/src/client/workspace-node-badge.ts`、`packages/dshb/src/client/workspace-node-badge-model.ts`。
 **接入点**：客户端入口安装 DOM 装饰器；节点或绑定变更后通过 `dshb:nodes-changed`、`dshb:workspace-bindings-changed` 与 `dshb:sync-peers-changed` 事件刷新。归属解析优先使用 `workspaceId` 精确匹配，未命中时使用规范化后的镜像路径精确匹配。
+
+### Mobile Browser Ergonomics
+
+**职责**：为手机浏览器提供响应式抽屉、安全区、触控滚动、虚拟键盘、触控热区与紧凑布局。视口小于 768px 且上游样式可用时让位给 DSH 原生抽屉，768–1023px 触屏区间使用 DSHB 抽屉。
+**位置**：`packages/dshb/src/client/mobile.tsx`、`packages/dshb/src/client/mobile-layout.ts`。
+**接入点**：客户端入口调用 `installMobile()`；断点纯函数由 Vitest 覆盖，构建产物由 packaging 测试守护。
 
 ### Execution Router
 
@@ -68,6 +74,7 @@ graph TD
     Client --> Badge["Workspace Node Badge"]
     Badge --> Nodes
     Badge --> Bindings
+    Client --> Mobile["Mobile Browser Ergonomics"]
     Core --> Router["Execution Router"]
     Router --> SSH["SSH Execution World"]
     Router --> Docker["Docker Execution World"]

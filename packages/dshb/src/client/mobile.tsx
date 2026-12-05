@@ -1,5 +1,8 @@
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import { useEffect, useState } from 'react'
+import { MOBILE_QUERY, UPSTREAM_DRAWER_QUERY, shouldUseUpstreamDrawer } from './mobile-layout.js'
+
+export { MOBILE_QUERY } from './mobile-layout.js'
 
 /**
  * dshb 移动端屏幕适配（参考 dsh-web-mobile 实现，仅保留页面适配与目录抽屉
@@ -11,8 +14,6 @@ import { useEffect, useState } from 'react'
  * ctx.layout.toggleSidebar()。窄屏判定与上游一致（<1024 且粗指针，避免桌面
  * 小窗误触发）。
  */
-export const MOBILE_QUERY = '(max-width: 1023px) and (pointer: coarse)'
-
 /** 纯视口宽度判定：与放宽后的 MOBILE_CSS 媒体查询一致（不依赖 pointer 类型）。 */
 const NARROW_QUERY = '(max-width: 1023px)'
 
@@ -24,7 +25,7 @@ const MOBILE_CSS = `
    常报 pointer:fine，绑定 coarse 会让全部窄屏修复失效。抽屉相关选择器都挂在
    [data-dshb-mobile] 标记上，标记由 JS 的 coarse 判定添加，故放宽 CSS 不会误开抽屉。 */
 @media (max-width: 1023px) {
-  html, body { touch-action: pan-y pinch-zoom !important; overscroll-behavior-x: none !important; -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; }
+  html, body { touch-action: manipulation !important; overscroll-behavior-x: none !important; -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important; }
 
   [${FRAME_ATTR}="frame"] {
     box-sizing: border-box !important;
@@ -32,20 +33,28 @@ const MOBILE_CSS = `
     grid-template-columns: minmax(0, 1fr) 0 0 !important;
     padding-top: env(safe-area-inset-top, 0px) !important;
   }
+  [${FRAME_ATTR}="frame-native"] {
+    box-sizing: border-box !important;
+    padding-top: env(safe-area-inset-top, 0px) !important;
+    padding-left: env(safe-area-inset-left, 0px) !important;
+    padding-right: env(safe-area-inset-right, 0px) !important;
+  }
 
   /* 侧边栏列 -> 抽屉：默认移出屏幕，展开（无 collapsed）时滑入 */
   [${FRAME_ATTR}="frame"] > :first-child {
     position: absolute !important;
     inset: 0 auto 0 0 !important;
+    box-sizing: border-box;
     width: max-content;
-    max-width: 92vw;
+    min-width: min(280px, 92vw);
+    max-width: min(92vw, 380px);
     z-index: 40 !important;
     transform: translateX(-110%);
     transition: transform .28s ease-in-out;
     background: var(--dsw-alias-bg-base, #ffffff);
-    padding-top: env(safe-area-inset-top, 0px) !important;
+    padding: max(env(safe-area-inset-top, 0px), 12px) max(env(safe-area-inset-right, 0px), 12px) max(env(safe-area-inset-bottom, 0px), 12px) max(env(safe-area-inset-left, 0px), 12px) !important;
     border-right: none !important;
-    touch-action: pan-y pinch-zoom !important;
+    touch-action: manipulation !important;
   }
   [${FRAME_ATTR}="frame"]:not([${COLLAPSED_ATTR}]) > :first-child { transform: none !important; }
   @media (prefers-reduced-motion: reduce) {
@@ -58,12 +67,15 @@ const MOBILE_CSS = `
   /* 对话区：去桌面滚动条占位，收窄 gutter，字号降一档 */
   [data-phase] [class*="_scrollBody"] { scrollbar-gutter: auto !important; scrollbar-width: none; }
   [data-phase] [class*="_scrollBody"]::-webkit-scrollbar { display: none !important; width: 0; height: 0; }
-  [data-phase] [class*="_scroll"]:not([class*="_scrollBody"]):has(p) { padding-left: 20px; padding-right: 20px; font-size: 15px !important; }
+  [data-phase] [class*="_scroll"]:not([class*="_scrollBody"]):has(p) { padding-left: clamp(12px, 4vw, 20px); padding-right: clamp(12px, 4vw, 20px); font-size: 15px !important; }
   [data-phase] [class*="_scroll"]:not([class*="_scrollBody"]):has(p) p,
   [data-phase] [class*="_scroll"]:not([class*="_scrollBody"]):has(p) li,
   [data-phase] [class*="_scroll"]:not([class*="_scrollBody"]):has(p) [class*="_text_"] { font-size: 15px !important; }
+  [data-phase] p, [data-phase] li { overflow-wrap: anywhere; }
   [data-phase] table { width: 100%; max-width: 100%; }
   [data-phase] th, [data-phase] td { max-width: none; min-width: 0; }
+  [data-phase] [class*="tableScroll"] { max-width: 100% !important; overflow-x: auto !important; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; touch-action: manipulation !important; }
+  [data-phase] [class*="tableScroll"]::-webkit-scrollbar { display: none !important; }
   [data-phase] [class*="_scroll"]:not([class*="_scrollBody"]) img { width: auto !important; max-width: 100% !important; height: auto !important; max-height: 220px !important; }
   [data-phase] [class*="_userStack"], [data-phase] [class*="_userStack"] [class*="_bubble"] { box-sizing: border-box; width: fit-content; max-width: 100%; }
   [data-phase] [class*="_actions"] { overflow: hidden; }
@@ -95,7 +107,7 @@ const MOBILE_CSS = `
   /* footer 容器各项间距 16px 偏松 */
   [data-phase] [class*="_root"][class*="osXY9a"] { gap: 8px !important; }
   /* footer 统计行窄屏可横向滑动看全，不溢出页面 */
-  [data-phase] [class*="_actions"] { max-width: 100% !important; overflow-x: auto !important; scrollbar-width: none; touch-action: pan-x pan-y pinch-zoom !important; }
+  [data-phase] [class*="_actions"] { max-width: 100% !important; overflow-x: auto !important; overscroll-behavior-x: contain; scrollbar-width: none; touch-action: manipulation !important; }
   [data-phase] [class*="_actions"]::-webkit-scrollbar { display: none; }
 
   /* 模型切换菜单：名称完整展示，长名称在菜单项内换行。 */
@@ -136,9 +148,10 @@ const MOBILE_CSS = `
     min-width: 0 !important;
     max-width: 100% !important;
     overflow-x: auto !important;
+    overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    touch-action: pan-x pan-y pinch-zoom !important;
+    touch-action: manipulation !important;
   }
   [data-phase] [class*="resultBlockText"]::-webkit-scrollbar,
   [data-phase] [class*="payload"]::-webkit-scrollbar,
@@ -154,9 +167,10 @@ const MOBILE_CSS = `
     min-width: 0 !important;
     max-width: 100% !important;
     overflow-x: auto !important;
+    overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    touch-action: pan-x pan-y pinch-zoom !important;
+    touch-action: manipulation !important;
   }
   [data-phase] [class*="jsonPayload"]::-webkit-scrollbar,
   [data-phase] [class*="jsonPreview"]::-webkit-scrollbar,
@@ -177,9 +191,10 @@ const MOBILE_CSS = `
     min-width: 0 !important;
     max-width: 100% !important;
     overflow-x: auto !important;
+    overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    touch-action: pan-x pan-y pinch-zoom !important;
+    touch-action: manipulation !important;
   }
   /* xterm uses a transparent helper textarea for all terminal input. Keep it
      focusable and non-zero-sized so mobile browsers can present their keyboard. */
@@ -206,7 +221,7 @@ const MOBILE_CSS = `
     max-width: 100% !important;
     overflow-x: auto !important;
     overscroll-behavior-x: contain;
-    touch-action: pan-x pan-y pinch-zoom !important;
+    touch-action: manipulation !important;
   }
   [data-phase] [class*="_prompt_1gdtu_"],
   [data-phase] [class*="_promptLine_1gdtu_"],
@@ -226,9 +241,10 @@ const MOBILE_CSS = `
   [data-phase] [class*="_copyButton_1gdtu_"] { position: sticky !important; right: 0; }
   [data-phase] [class*="_output_1gdtu_"] {
     overflow-x: auto !important;
+    overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    touch-action: pan-x pan-y pinch-zoom !important;
+    touch-action: manipulation !important;
   }
   [data-phase] [class*="_output_1gdtu_"]::-webkit-scrollbar { display: none !important; }
   [data-phase] [class*="_line_1gdtu_"] {
@@ -241,7 +257,7 @@ const MOBILE_CSS = `
   [data-phase] [class*="_copyButton_"] { touch-action: manipulation !important; }
   [data-phase] [class*="_copyAnchor_"],
   [data-phase] [class*="_body_1ye18_"],
-  [data-phase] [class*="_root_4qrvp_"] { touch-action: pan-x pan-y pinch-zoom !important; }
+  [data-phase] [class*="_root_4qrvp_"] { touch-action: manipulation !important; }
 
   /* 上下文用量弹窗（ContextMeter .JObwrW_panel）：上游 dsh-client-ui-trajectory 的
      [class*="panel"] 全局规则给它加了 max-width:100%!important，命中本弹窗，使宽度
@@ -249,7 +265,7 @@ const MOBILE_CSS = `
   .JObwrW_panel { max-width: none !important; overflow-x: visible !important; }
 
   /* 头部：标题省略，tab 条横向滚动 */
-  [${FRAME_ATTR}="frame"] [data-phase] header { padding-left: 44px; padding-right: 8px; }
+  [${FRAME_ATTR}="frame"] [data-phase] header { padding-left: calc(44px + env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
   [${FRAME_ATTR}="frame"] [data-phase] header [class*="_crumbs"] { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap !important; }
   [${FRAME_ATTR}="frame"] [data-phase] header [role="tablist"] { flex-wrap: nowrap; gap: 0 16px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   [${FRAME_ATTR}="frame"] [data-phase] header [role="tablist"]::-webkit-scrollbar { display: none; }
@@ -258,10 +274,10 @@ const MOBILE_CSS = `
   /* 设置对话框：窄屏近全宽 sheet（排除导出等普通对话框与目录选择器） */
   [aria-modal="true"]:has(> :first-child > :last-child > button):not(:has([role="navigation"])):not(:has([class*="ZuhsRW"])) {
     position: absolute !important;
-    left: 8px !important;
+    left: max(8px, env(safe-area-inset-left, 0px)) !important;
     top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
-    width: calc(100vw - 16px) !important;
-    max-width: calc(100vw - 16px) !important;
+    width: calc(100vw - max(8px, env(safe-area-inset-left, 0px)) - max(8px, env(safe-area-inset-right, 0px))) !important;
+    max-width: calc(100vw - max(8px, env(safe-area-inset-left, 0px)) - max(8px, env(safe-area-inset-right, 0px))) !important;
     height: auto !important;
     max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px)) !important;
     flex-direction: column !important;
@@ -279,6 +295,11 @@ const MOBILE_CSS = `
   [aria-modal="true"]:has(> :first-child > :last-child > button):not(:has([role="navigation"])):not(:has([class*="ZuhsRW"])) > :first-child > :first-child { display: none !important; }
   [aria-modal="true"] [class*="_navList"] { flex: 1 1 auto; min-width: 0; flex-direction: row !important; flex-wrap: wrap; gap: 6px; overflow: visible; }
   [aria-modal="true"] [class*="_navList"] > button { flex-shrink: 0; white-space: nowrap; }
+  @media (max-width: 600px) {
+    [aria-modal="true"] [class*="_navList"] { flex-wrap: nowrap !important; overflow-x: auto !important; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; touch-action: manipulation !important; }
+    [aria-modal="true"] [class*="_navList"]::-webkit-scrollbar { display: none !important; }
+    [aria-modal="true"] [class*="_navList"] > button { min-height: 44px; padding: 8px 12px; }
+  }
   /* 外观模式卡片横排 */
   [aria-modal="true"] [class*="_cubeRow"] { gap: 6px; }
   [aria-modal="true"] [class*="_cubeRow"] > * { flex: 1 1 0; flex-direction: row !important; align-items: center; justify-content: center; gap: 6px; padding: 10px 8px; min-height: 0; }
@@ -290,12 +311,12 @@ const MOBILE_CSS = `
   /* 切换按钮：固定头部左侧 */
   [${FRAME_ATTR}="toggle"] {
     position: absolute !important;
-    left: 8px !important;
-    top: 12px !important;
+    left: max(8px, env(safe-area-inset-left, 0px)) !important;
+    top: calc(env(safe-area-inset-top, 0px) + 12px) !important;
     z-index: 2 !important;
     display: inline-flex !important;
     align-items: center; justify-content: center;
-    width: 32px; height: 32px;
+    width: 36px; height: 36px;
     padding: 0; border: none; background: none; cursor: pointer; color: inherit;
     -webkit-tap-highlight-color: transparent;
   }
@@ -308,13 +329,15 @@ const MOBILE_CSS = `
     inset: -7px;
   }
   [class*="_iconButton"] { position: relative !important; }
+  [data-phase] button, [data-phase] [role="button"], [aria-modal="true"] button { -webkit-tap-highlight-color: transparent; touch-action: manipulation !important; }
+  [data-phase] button:active:not(:disabled), [data-phase] [role="button"]:active, [aria-modal="true"] button:active:not(:disabled) { opacity: .72; }
 
   /* 首页/hero（无活跃会话，session header 不存在）的抽屉切换 FAB：
      浮在顶部相机带下方，避免与 hero 头部内容重叠 */
   [${FRAME_ATTR}="fab"] {
     position: absolute !important;
     top: calc(env(safe-area-inset-top, 0px) + 72px) !important;
-    left: 10px !important;
+    left: max(10px, env(safe-area-inset-left, 0px)) !important;
     z-index: 21 !important;
     display: inline-flex !important;
     align-items: center; justify-content: center;
@@ -338,10 +361,13 @@ const MOBILE_CSS = `
   /* 底部安全区（iPhone home 条）：viewport-fit=cover 后浏览器 UI 退出底部，
      home 指示条叠在 composer / 抽屉 / 设置 sheet 上，遮挡发送按钮与会话列表末项。 */
   [class*="composerSeat"], [data-composer-seat] {
+    box-sizing: border-box;
     padding-bottom: max(env(safe-area-inset-bottom, 0px), 4px) !important;
+    padding-left: env(safe-area-inset-left, 0px) !important;
+    padding-right: env(safe-area-inset-right, 0px) !important;
   }
   [${FRAME_ATTR}="frame"] > :first-child {
-    padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px) !important;
   }
   [aria-modal="true"]:has(> :first-child > :last-child > button):not(:has([role="navigation"])):not(:has([class*="ZuhsRW"])) {
     max-height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
@@ -351,11 +377,19 @@ const MOBILE_CSS = `
   }
 
   /* 会话行触控高度 */
-  [class*="sessionRow"] { min-height: 44px !important; }
+  [class*="sessionRow"] { min-height: 48px !important; }
+
+  @media (max-height: 500px) and (orientation: landscape) {
+    [aria-modal="true"]:has(> :first-child > :last-child > button):not(:has([role="navigation"])):not(:has([class*="ZuhsRW"])) {
+      top: max(8px, env(safe-area-inset-top, 0px)) !important;
+      max-height: calc(100dvh - max(8px, env(safe-area-inset-top, 0px)) - max(8px, env(safe-area-inset-bottom, 0px))) !important;
+    }
+    [${FRAME_ATTR}="fab"] { width: 40px; height: 40px; }
+  }
 }
 
-/* 宽屏 / 鼠标指针：隐藏切换按钮 */
-@media (min-width: 1024px), (pointer: fine) {
+/* 桌面或精细指针且支持悬停的窄窗：隐藏切换按钮 */
+@media (min-width: 1024px), (max-width: 1023px) and (hover: hover) and (pointer: fine) and (any-pointer: fine) {
   [${FRAME_ATTR}="toggle"], [${FRAME_ATTR}="fab"] { display: none !important; }
 }
 `
@@ -376,16 +410,17 @@ function getFrame(): HTMLElement | null {
  * centerCol 固定 grid-area:1/2，dshb 的 minmax(0,1fr) 0 0 会把第 2 列压成
  * 0 宽，会话区整体移出屏幕（手机白屏根因）。
  */
-let upstreamDrawerCache: boolean | null = null
+let upstreamDrawerStylesAvailable = false
 function upstreamHandlesDrawer(): boolean {
-  if (upstreamDrawerCache !== null) return upstreamDrawerCache
-  for (const tag of document.querySelectorAll('style')) {
-    if ((tag.textContent ?? '').includes('data-sidebar-drawer')) {
-      upstreamDrawerCache = true
-      return true
+  if (!upstreamDrawerStylesAvailable) {
+    for (const tag of document.querySelectorAll('style')) {
+      if ((tag.textContent ?? '').includes('data-sidebar-drawer')) {
+        upstreamDrawerStylesAvailable = true
+        break
+      }
     }
   }
-  return false
+  return shouldUseUpstreamDrawer(window.innerWidth, upstreamDrawerStylesAvailable)
 }
 
 /** viewport-fit=cover：让 safe-area-inset 生效，内容避开刘海/状态栏。 */
@@ -443,9 +478,11 @@ function installFrameMarker(ctx: ClientContext): void {
     mo.observe(document.documentElement, { childList: true, subtree: true })
     const onChange = (): void => { if (narrow.matches) ensure(); else clear() }
     narrow.addEventListener('change', onChange)
+    window.addEventListener('resize', ensure)
     return () => {
       mo.disconnect()
       narrow.removeEventListener('change', onChange)
+      window.removeEventListener('resize', ensure)
       clear()
     }
   }, 'dshb-mobile: frame marker')
@@ -500,11 +537,13 @@ function installDrawerInteractions(ctx: ClientContext, toggleSidebar: () => void
     document.addEventListener('keydown', onKeyDown, true)
     document.addEventListener('click', onClick, true)
     narrow.addEventListener('change', sync)
+    window.addEventListener('resize', sync)
     return () => {
       mo.disconnect()
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('click', onClick, true)
       narrow.removeEventListener('change', sync)
+      window.removeEventListener('resize', sync)
       backdrop?.remove()
     }
   }, 'dshb-mobile: drawer interactions')
@@ -902,14 +941,32 @@ function DrawerToggle({ toggleSidebar }: { toggleSidebar: () => void }) {
   /* 上游（dsh >= 0.2.2）原生 drawer 自带 leadingSeat 切换按钮，dshb 的按钮会重复。
      apply 时上游 layout CSS 可能尚未注入，挂载后延迟复查一次。 */
   const [native, setNative] = useState(upstreamHandlesDrawer())
+  const [expanded, setExpanded] = useState(false)
   useEffect(() => {
-    if (native) return
-    const timer = window.setTimeout(() => { if (upstreamHandlesDrawer()) setNative(true) }, 600)
-    return () => window.clearTimeout(timer)
-  }, [native])
+    const drawerQuery = window.matchMedia(UPSTREAM_DRAWER_QUERY)
+    const sync = (): void => setNative(upstreamHandlesDrawer())
+    const timer = window.setTimeout(sync, 600)
+    drawerQuery.addEventListener('change', sync)
+    window.addEventListener('resize', sync)
+    return () => {
+      window.clearTimeout(timer)
+      drawerQuery.removeEventListener('change', sync)
+      window.removeEventListener('resize', sync)
+    }
+  }, [])
+  useEffect(() => {
+    const sync = (): void => {
+      const frame = getFrame()
+      setExpanded(frame !== null && !frame.hasAttribute(COLLAPSED_ATTR))
+    }
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: [COLLAPSED_ATTR], subtree: true })
+    return () => observer.disconnect()
+  }, [])
   if (native) return null
   return (
-    <button type="button" data-dshb-mobile="toggle" aria-label="打开目录" title="打开目录" onClick={() => toggleSidebar()}>
+    <button type="button" data-dshb-mobile="toggle" aria-label={expanded ? '关闭目录' : '打开目录'} aria-expanded={expanded} title={expanded ? '关闭目录' : '打开目录'} onClick={() => toggleSidebar()}>
       <svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
         <rect x="1.5" y="2.5" width="13" height="11" rx="2" stroke="currentColor" strokeWidth="1.5" />
         <path d="M6 2.5v11" stroke="currentColor" strokeWidth="1.5" />
@@ -968,9 +1025,11 @@ function installFab(ctx: ClientContext, toggleSidebar: () => void): void {
       attributeFilter: ['data-phase', 'data-sidebar-collapsed', 'class'],
     })
     narrow.addEventListener('change', sync)
+    window.addEventListener('resize', sync)
     return () => {
       mo.disconnect()
       narrow.removeEventListener('change', sync)
+      window.removeEventListener('resize', sync)
       fab?.remove()
     }
   }, 'dshb-mobile: hero fab')

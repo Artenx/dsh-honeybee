@@ -13,6 +13,12 @@ describe('menu position fallback', () => {
     expect(shouldForceMenuPosition('bottom', false)).toBe(true)
   })
 
+  it('forces all menu placement on mobile when anchor support is partial', () => {
+    expect(shouldForceMenuPosition('bottom', true, true)).toBe(true)
+    expect(shouldForceMenuPosition('right', true, true)).toBe(true)
+    expect(shouldForceMenuPosition('left', true, true)).toBe(true)
+  })
+
   it('places a top menu directly above its anchor', () => {
     expect(computeMenuPosition(anchor, menu, 'top', 'start', viewport)).toEqual({ left: 20, top: 572 })
   })
