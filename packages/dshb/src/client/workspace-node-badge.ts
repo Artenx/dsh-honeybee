@@ -121,7 +121,8 @@ function restoreWorkspaceFolder(row: HTMLElement): void {
   const folder = directRowChild(row, 'folder')
   if (!folder) return
   folder.removeAttribute('data-dshb-workspace-folder-hidden')
-  folder.style.removeProperty('display')
+  // 其他侧栏主题插件可能用 display:none 隐藏目录槽位；本地/未绑定行显式恢复。
+  folder.style.setProperty('display', 'flex', 'important')
 }
 
 function badgeKeepsFolderHidden(badge: HTMLElement): boolean {

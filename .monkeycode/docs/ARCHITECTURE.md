@@ -36,6 +36,12 @@ packages/dshb/test/ # Vitest 测试
 **职责**：节点档案、凭据引用、工作区绑定、健康状态与管理 API。
 **位置**：`packages/dshb/src/core/`
 
+### Auth WebServer Guard
+
+**职责**：为 DSH Web 路由与 SPA fallback 增加登录门，并在 loopback/relay 请求时改写为本地访问。
+**位置**：`packages/dshb/src/auth/decorate-webserver.ts`、`packages/dshb/src/auth/index.ts`。
+**HMR 约束**：清理装饰器时只在 `webServer` 方法或 fallback 仍是 DSHB 自己的包装器时才恢复原值，避免上游插件热重载已注册的新 SPA fallback 被旧处理器覆盖导致根路由 404。
+
 ### Sidebar Workspace Node Badge
 
 **职责**：在左侧边栏的 DSH 原生工作区行内显示所属工作节点的云朵图标；远程 SSH/Docker 工作区用云朵替换目录图标，本地节点保留目录图标。悬浮或键盘焦点展示节点全名、类型、在线状态和远端路径。

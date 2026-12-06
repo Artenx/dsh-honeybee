@@ -125,6 +125,28 @@ describe('webserver auth decoration', () => {
     expect(fixture.fallback()).toBe(fallback)
   })
 
+  it('restores the original SPA fallback only while it still owns the seat', () => {
+    const fixture = createWebServer()
+    const original = vi.fn()
+    const server = fixture.webServer as unknown as { fallback?: unknown }
+    server.fallback = original
+    const dispose = decorateWebServer(fixture.webServer, new CredentialStore())
+    dispose()
+    expect(server.fallback).toBe(original)
+  })
+
+  it('does not clobber a successor SPA fallback registered during HMR', () => {
+    const fixture = createWebServer()
+    const original = vi.fn()
+    const successor = vi.fn()
+    const server = fixture.webServer as unknown as { fallback?: unknown }
+    server.fallback = original
+    const dispose = decorateWebServer(fixture.webServer, new CredentialStore())
+    server.fallback = successor
+    dispose()
+    expect(server.fallback).toBe(successor)
+  })
+
   it('continues to guard function fallbacks', async () => {
     const fixture = createWebServer()
     const dispose = decorateWebServer(fixture.webServer, new CredentialStore())

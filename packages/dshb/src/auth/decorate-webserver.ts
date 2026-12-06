@@ -28,14 +28,15 @@ export function decorateWebServer(
   const origRegisterFallback = fallbackServer.registerFallback.bind(webServer)
   const origRegisterUpgrade = webServer.registerUpgrade.bind(webServer)
 
-  webServer.register = (route: WebRoute): (() => void) => {
+  const gatedRegister = (route: WebRoute): (() => void) => {
     return origRegister({
       ...route,
       handler: (req, res) => guarded(route, req, res),
     })
   }
+  webServer.register = gatedRegister
 
-  fallbackServer.registerFallback = (handler: CompatibleFallback): (() => void) => {
+  const gatedRegisterFallback = (handler: CompatibleFallback): (() => void) => {
     // Newer DSH releases register SPA fallbacks as resources. Their resource
     // callback owns index authorization and must keep its original contract.
     if (isResourceFallback(handler)) return origRegisterFallback(handler)
@@ -43,24 +44,27 @@ export function decorateWebServer(
       guarded({ kind: 'exact', path: '/', handler }, req, res),
     )
   }
+  fallbackServer.registerFallback = gatedRegisterFallback
 
-  webServer.registerUpgrade = (route: WebUpgradeRoute): (() => void) => {
+  const gatedRegisterUpgrade = (route: WebUpgradeRoute): (() => void) => {
     return origRegisterUpgrade({
       ...route,
       handler: (req, socket, head) => guardedUpgrade(route, req, socket, head),
     })
   }
+  webServer.registerUpgrade = gatedRegisterUpgrade
 
   // DSH 0.1.5+: the frontend-static plugin may have claimed the fallback seat
   // *before* this decoration runs (plugin apply order is not guaranteed). The
   // registerFallback wrap above only gates fallbacks registered later, so also
   // wrap an already-claimed seat in place. Idempotent via the __dshbGated mark.
   const origFallback = fallbackServer.fallback
+  let wrappedFallback: (WebRoute['handler'] & { __dshbGated?: true }) | undefined
   if (typeof origFallback === 'function' && !origFallback.__dshbGated) {
-    const wrapped: WebRoute['handler'] & { __dshbGated?: true } = (req, res) =>
+    wrappedFallback = (req, res) =>
       guarded({ kind: 'exact', path: '/', handler: origFallback }, req, res)
-    wrapped.__dshbGated = true
-    fallbackServer.fallback = wrapped
+    wrappedFallback.__dshbGated = true
+    fallbackServer.fallback = wrappedFallback
   }
 
   async function guarded(
@@ -108,9 +112,9 @@ export function decorateWebServer(
   }
 
   return () => {
-    webServer.register = origRegister
-    fallbackServer.registerFallback = origRegisterFallback
-    webServer.registerUpgrade = origRegisterUpgrade
-    fallbackServer.fallback = origFallback
+    if (webServer.register === gatedRegister) webServer.register = origRegister
+    if (fallbackServer.registerFallback === gatedRegisterFallback) fallbackServer.registerFallback = origRegisterFallback
+    if (webServer.registerUpgrade === gatedRegisterUpgrade) webServer.registerUpgrade = origRegisterUpgrade
+    if (wrappedFallback !== undefined && fallbackServer.fallback === wrappedFallback) fallbackServer.fallback = origFallback
   }
 }
