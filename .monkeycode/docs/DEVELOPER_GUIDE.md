@@ -20,6 +20,9 @@ pnpm exec vitest run packages/dshb/test/core/sync-*.test.ts packages/dshb/test/c
 # 运行侧栏工作区节点徽标模型测试
 pnpm exec vitest run packages/dshb/test/client/workspace-node-badge.test.ts
 
+# 运行同步会话路径与恢复边界测试
+pnpm exec vitest run packages/dshb/test/core/sync-session-paths.test.ts packages/dshb/test/core/sync-session.test.ts
+
 # 运行 TypeScript 类型检查
 pnpm --filter @artenx/dshb run typecheck
 ```

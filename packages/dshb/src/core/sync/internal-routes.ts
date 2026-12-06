@@ -1,6 +1,5 @@
+import { createReadStream, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { isLoopbackRequest } from '../../auth/loopback.js'
@@ -17,6 +16,7 @@ import {
 import { SyncSessionError, type SyncSessionEventPrefix, type SyncSessionService, validateObjectPayload } from './session-sync.js'
 import type { SyncStateStore } from './stores.js'
 import { exportSyncCatalog } from './catalog.js'
+import { homeFromMirrorPath, sessionFile } from './session-paths.js'
 
 // 与 MAX_SYNC_TRANSFER_BYTES 对齐的请求体硬上限：超限直接断开（resolve null → 400），
 // 避免对端（或恶意请求）把宿主堆吃满。协调器分批后正常请求远小于该值。
@@ -27,37 +27,6 @@ const MAX_APPLY_BODY_BYTES = 128 * 1024 * 1024
  * 分隔符按两种平台形态识别（'/' 与 '\'），Windows 镜像路径同样命中；
  * 不含该标记时返回 undefined。
  */
-function homeFromMirrorPath(localPath: string): string | undefined {
-  const normalized = localPath.replaceAll('\\', '/')
-  const index = normalized.lastIndexOf('/dshb/mirrors/')
-  if (index <= 0) return undefined
-  return localPath.slice(0, index)
-}
-
-/**
- * 与 dsh-session-persistence-jsonl 的 projectKey 逐字符一致：路径分隔符
- * （'/'、'\'、':'）折叠为 '-'，安全字符原样保留，其余字符转 '~XXXX' 十六
- * 进制转义；去掉前导 '-' 后截断到 251 字符并包上 '--'。旧实现按 '/' 切分
- * 拼接，POSIX 典型路径结果相同，但 Windows 路径（':' 与 '\' 相邻）永远对不上。
- */
-function projectKey(cwd: string): string {
-  let readable = ''
-  let separatorRun = false
-  for (const ch of cwd) {
-    if (ch === '/' || ch === '\\' || ch === ':') {
-      if (!separatorRun) readable += '-'
-      separatorRun = true
-    } else if (ch !== '~' && /^[A-Za-z0-9._-]$/.test(ch)) {
-      readable += ch
-      separatorRun = false
-    } else {
-      readable += `~${ch.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`
-      separatorRun = false
-    }
-  }
-  return `--${(readable.replace(/^-+/, '') || 'root').slice(0, 251)}--`
-}
-
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   res.end(JSON.stringify(body))
@@ -360,29 +329,35 @@ export function registerSyncInternalRoutes(
             sendJson(res, 404, { ok: false, code: 'workspace-unmapped', error: 'no local mapping for remote path' })
             return
           }
-          let payload: Buffer | undefined
+          let payloadPath: string | undefined
+          let payloadSize = 0
           for (const mapping of mappings) {
-            const home = homeFromMirrorPath(mapping.localPath)
-            if (home === undefined) continue
-            const sessionDir = join(home, 'sessions', projectKey(mapping.localPath), sessionId)
+            if (homeFromMirrorPath(mapping.localPath) === undefined) continue
+            const sessionFilePath = sessionFile(mapping.localPath, sessionId)
             try {
-              const data = readFileSync(join(sessionDir, 'session.v4.jsonl.zstd'))
-              // 文件是 zstd 分帧压缩的二进制（帧内可能含任意字节），不能按明文 JSONL 校验；
-              // 只做非空校验，header.id 的最终校验由接收端解压后完成。
-              if (data.length < 64) continue
-              payload = data
+              const stats = statSync(sessionFilePath)
+              // 文件是 zstd 分帧压缩的二进制；只做非空校验，header.id 由接收端解压后校验。
+              if (!stats.isFile() || stats.size < 64) continue
+              payloadPath = sessionFilePath
+              payloadSize = stats.size
               break
             } catch {
               // 该镜像里没有此会话或文件损坏：尝试下一个镜像。
             }
           }
-          if (payload === undefined) {
+          if (payloadPath === undefined) {
             sendJson(res, 404, { ok: false, code: 'session-file-missing',
               error: `session file not found in any mirror (${mappings.length} candidates)` })
             return
           }
-          res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' })
-          res.end(payload)
+          res.writeHead(200, {
+            'content-type': 'application/octet-stream',
+            'content-length': payloadSize,
+            'cache-control': 'no-store',
+          })
+          const stream = createReadStream(payloadPath)
+          stream.on('error', () => res.destroy())
+          stream.pipe(res)
           return
         }
         if (req.method === 'POST' && action === 'apply') {

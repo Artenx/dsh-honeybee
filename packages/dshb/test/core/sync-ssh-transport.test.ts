@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { SyncSessionDeltaPrefixError, SyncSshSession, SyncSshTransport, buildRemoteProbeScript, parseRemoteProbeOutput } from '../../src/core/sync/ssh-transport.js'
 import { SyncFrameDecoder, encodeSyncControlFrame, encodeSyncDataFrame } from '../../src/core/sync/protocol.js'
 import type { SyncPeer } from '../../src/core/sync/model.js'
@@ -253,6 +253,28 @@ describe('远端配置探测', () => {
 
   it('缺少结束标记时拒绝输出', () => {
     expect(() => parseRemoteProbeOutput('DSHB_PROBE_BEGIN\nhome /x', 'fp')).toThrow()
+  })
+
+  it('closes only sync relay direct-tcpip channels when a sync run is stopped', async () => {
+    const transport = new SyncSshTransport({} as never)
+    const syncStream = Object.assign(new EventEmitter(), { destroy: vi.fn() })
+    const interactiveStream = Object.assign(new EventEmitter(), { destroy: vi.fn() })
+    let channel = 0
+    const client = Object.assign(new EventEmitter(), {
+      end: vi.fn(),
+      forwardOut(_sourceHost: string, _sourcePort: number, _targetHost: string, _targetPort: number, callback: (error: Error | null, channel: unknown) => void) {
+        callback(null, channel++ === 0 ? syncStream : interactiveStream)
+      },
+    })
+    ;(transport as unknown as { connectClient: () => Promise<unknown> }).connectClient = async () => ({ peer, client })
+
+    await transport.openDirectChannel(peer.id, '127.0.0.1', 3080, 'sync')
+    await transport.openDirectChannel(peer.id, '127.0.0.1', 3080, 'interactive')
+
+    expect(transport.stopActiveSessions(peer.id)).toBe(1)
+    expect(syncStream.destroy).toHaveBeenCalledOnce()
+    expect(interactiveStream.destroy).not.toHaveBeenCalled()
+    expect(client.end).toHaveBeenCalled()
   })
 
   it('多实例命中时优先回填已配置端口', () => {

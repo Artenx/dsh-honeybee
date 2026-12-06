@@ -16,5 +16,8 @@
 - [侧栏工作区节点标识需求](../specs/2026-12-04-workspace-node-badge/requirements.md)
 - [侧栏工作区节点标识技术设计](../specs/2026-12-04-workspace-node-badge/design.md)
 - [侧栏工作区节点标识任务清单](../specs/2026-12-04-workspace-node-badge/tasklist.md)
+- [同步正确性修复需求](../specs/2026-12-06-sync-correctness-fixes/requirements.md)
+- [同步正确性修复设计](../specs/2026-12-06-sync-correctness-fixes/design.md)
+- [同步正确性修复任务清单](../specs/2026-12-06-sync-correctness-fixes/tasklist.md)
 
 跨实例节点/会话同步、A→B→C 来源回环去重、loopback SSH 密码/私钥认证及 `.dshb-sync` 加密离线往返均有集成测试覆盖。任务 8 的全量测试、类型检查和发布构建验证已完成。

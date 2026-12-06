@@ -1,4 +1,3 @@
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -19,6 +18,7 @@ import {
   type SyncSessionApplyResult,
   type WorkspaceRegistryLike,
 } from './session-sync.js'
+import { resolveDshHome, sessionDirectory, sessionFile } from './session-paths.js'
 
 const MAX_BODY_BYTES = 16 * 1024
 
@@ -169,10 +169,9 @@ export function registerSyncSessionOpenRoutes(
       const recompressedFirst = zstd.zstdCompressSync!(rewrittenFirst)
       // 重组：重压缩的第一帧 + 原样保留的后续帧。
       const recompressed = Buffer.concat([recompressedFirst, compressed.subarray(firstFrameEnd)])
-      const sessionsRootName = `--${mapping.localPath.split('/').filter(Boolean).join('-')}--`
-      const sessionDir = join(homedir(), '.dsh', 'sessions', sessionsRootName, sessionId)
+      const sessionDir = sessionDirectory(mapping.localPath, sessionId)
       mkdirSync(sessionDir, { recursive: true })
-      writeFileSync(join(sessionDir, 'session.v4.jsonl.zstd'), recompressed)
+      writeFileSync(sessionFile(mapping.localPath, sessionId), recompressed)
       writeFileSync(join(sessionDir, 'session.lock'), Buffer.alloc(0))
       // 记录按远端 metadata 记账；本地文件已按远端字节落盘（仅 header.cwd 改写为本机镜像路径）。
       // 下次全量同步时两端 digest 一致，不会产生冲突。
@@ -207,12 +206,11 @@ export function registerSyncSessionOpenRoutes(
       const mapping = Object.values(state.read().workspaces).find(
         (item) => item.originInstanceId === manifest.instanceId)
       if (!localId || !mapping) return
-      const sessionsRootName = `--${mapping.localPath.split('/').filter(Boolean).join('-')}--`
-      const staleDir = join(homedir(), '.dsh', 'sessions', sessionsRootName, localId)
+      const staleDir = sessionDirectory(mapping.localPath, localId)
       // 备份必须移出 sessions 扫描根目录：dsh 启动时扫描该根下所有会话目录，
       // 改名后的目录内 header id/cwd 与新路径不符会让 workspace plugin 组合失败，
       // 导致 workspaceRegistry 无法注入（本机所有会话功能瘫痪）。
-      const backupRoot = join(homedir(), '.dsh', 'dshb', 'conflict-backups')
+      const backupRoot = join(resolveDshHome(mapping.localPath), 'dshb', 'conflict-backups')
       try {
         mkdirSync(backupRoot, { recursive: true })
         renameSync(staleDir, join(backupRoot, `${localId}-${Date.now()}`))

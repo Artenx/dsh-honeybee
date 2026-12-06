@@ -194,6 +194,8 @@ export class SyncSshTransport {
   private readonly hostKeyChallenges = new SyncHostKeyChallenges()
   /** 每对端当前打开的 SSH 会话：手动停止同步时立即关闭通道，等待中的 readFrames 随即返回。 */
   private readonly openSessions = new Map<string, Set<SyncSshSession>>()
+  /** 同步数据面的 direct-tcpip 通道；interactive relay 通道不在此表，停止同步不会断开远端会话页。 */
+  private readonly openSyncChannels = new Map<string, Set<{ client: Client; stream: ClientChannel }>>()
   /** wss 中继数据面（可选注入）：会话 manifest/entries 优先经 direct-tcpip 通道读取，失败降级 helper。 */
   private relayDataPlane: {
     relayInternal(peerId: string, method: 'GET' | 'POST', path: string, body?: Buffer): Promise<{ status: number; body: Buffer }>
@@ -218,16 +220,39 @@ export class SyncSshTransport {
     if (sessions !== undefined && sessions.size === 0) this.openSessions.delete(peerId)
   }
 
-  /** 立即关闭该对端的全部活跃 SSH 会话（幂等；用于手动停止同步）。 */
+  private trackSyncChannel(peerId: string, channel: { client: Client; stream: ClientChannel }): void {
+    const channels = this.openSyncChannels.get(peerId) ?? new Set<{ client: Client; stream: ClientChannel }>()
+    channels.add(channel)
+    this.openSyncChannels.set(peerId, channels)
+    const untrack = (): void => {
+      channels.delete(channel)
+      if (channels.size === 0) this.openSyncChannels.delete(peerId)
+    }
+    channel.stream.once('close', untrack)
+    channel.client.once('close', untrack)
+  }
+
+  /** 立即关闭该对端的全部活跃 SSH 会话与 relay 直连通道（幂等）。 */
   stopActiveSessions(peerId: string): number {
     const sessions = this.openSessions.get(peerId)
-    if (sessions === undefined) return 0
-    for (const session of [...sessions]) {
+    let closed = 0
+    for (const session of [...(sessions ?? [])]) {
       try {
         session.close()
+        closed += 1
       } catch {}
     }
-    return sessions.size
+    const channels = this.openSyncChannels.get(peerId)
+    for (const channel of [...(channels ?? [])]) {
+      try {
+        channel.stream.destroy()
+        closed += 1
+      } catch {}
+      try {
+        channel.client.end()
+      } catch {}
+    }
+    return closed
   }
 
   /**
@@ -321,6 +346,7 @@ export class SyncSshTransport {
     peerId: string,
     targetHost: string,
     targetPort: number,
+    scope: 'sync' | 'interactive' = 'interactive',
   ): Promise<{ peer: SyncPeer; client: Client; stream: ClientChannel }> {
     const { peer, client } = await this.connectClient(peerId)
     try {
@@ -335,7 +361,9 @@ export class SyncSshTransport {
           else resolve(opened!)
         })
       })
-      return { peer, client, stream }
+      const channel = { peer, client, stream }
+      if (scope === 'sync') this.trackSyncChannel(peerId, channel)
+      return channel
     } catch (error) {
       try {
         client.end()

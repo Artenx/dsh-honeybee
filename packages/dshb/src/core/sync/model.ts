@@ -23,12 +23,12 @@ export interface SyncPeer {
   remoteDshHome?: string
   remoteProfile?: string
   remoteWebPort?: number
-  /** 已取消的方向逻辑；读取旧数据时恒为 'bidirectional'。 */
+  /** 同步方向：pull 仅拉取，bidirectional 同时推送本机变更。 */
   direction: SyncDirection
-  /** 已取消的时机逻辑；读取旧数据时恒为 'manual'（同步仅由「立即同步」触发）。 */
+  /** 同步时机：manual 或 every-5m。 */
   schedule: SyncSchedule
   mode: SyncMode
-  /** 已废弃：工作节点配置恒同步；字段仅为兼容旧持久化数据保留。 */
+  /** 元数据模式下是否同步工作节点配置；缺省为 true。 */
   syncNodes?: boolean
   syncSessions: boolean
   selection?: SyncSelection
@@ -81,24 +81,6 @@ export interface SyncCatalog {
   nodes: SyncCatalogNode[]
   workspaces: SyncCatalogWorkspace[]
   sessions: SyncCatalogSession[]
-}
-
-export interface SyncPeer {
-  id: string
-  name: string
-  host: string
-  port: number
-  username: string
-  authKind: 'password' | 'key'
-  remoteDshHome?: string
-  remoteProfile?: string
-  remoteWebPort?: number
-  direction: SyncDirection
-  schedule: SyncSchedule
-  syncSessions: boolean
-  selection?: SyncSelection
-  enabled: boolean
-  hostKeyFingerprint?: string
 }
 
 export type SyncPeerDraft = Omit<SyncPeer, 'id' | 'hostKeyFingerprint'>
@@ -299,8 +281,7 @@ export function parseSyncPeer(value: unknown): SyncPeer {
   if (input.authKind !== 'password' && input.authKind !== 'key') {
     throw new Error('authKind must be password or key')
   }
-  // direction/schedule/syncNodes 旧字段仅用于读取旧数据不报错；值一律忽略——
-  // 方向与时机逻辑已取消（同步恒为手动触发 + 双向交换），工作节点配置恒同步。
+  // direction/schedule/syncNodes 保留旧数据兼容；未声明时使用双向、手动、同步节点。
   if (input.direction !== undefined && input.direction !== 'pull' && input.direction !== 'bidirectional') {
     throw new Error('direction must be pull or bidirectional')
   }
@@ -337,11 +318,11 @@ export function parseSyncPeer(value: unknown): SyncPeer {
     ...(remoteDshHome === undefined ? {} : { remoteDshHome: posix.normalize(remoteDshHome) }),
     ...(remoteProfile === undefined ? {} : { remoteProfile }),
     ...(input.remoteWebPort === undefined ? {} : { remoteWebPort: port(input.remoteWebPort, 'remoteWebPort') }),
-    // 方向与时机逻辑已取消：读取旧数据时一律归一为双向交换 + 手动触发。
-    direction: 'bidirectional',
-    schedule: 'manual',
+    direction: input.direction ?? 'bidirectional',
+    schedule: input.schedule ?? 'manual',
     // 旧 peer 数据没有 mode 字段：缺省按全量同步处理，保持既有行为不变。
     mode: input.mode === undefined ? 'full' : input.mode,
+    ...(input.syncNodes === undefined ? {} : { syncNodes: input.syncNodes }),
     syncSessions: input.syncSessions,
     ...(input.selection === undefined ? {} : { selection: parseSyncSelection(input.selection) }),
     enabled: input.enabled,

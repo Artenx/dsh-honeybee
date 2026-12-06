@@ -155,6 +155,27 @@ describe('node transfer planning', () => {
 })
 
 describe('sync coordinator', () => {
+  it('pushes local node changes to bidirectional peers', async () => {
+    const local = nodeEntry(localInstanceId, 'local-node', 10, 'a')
+    const test = fakeCoordinator([], [local])
+
+    await test.coordinator.run(peer.id)
+
+    expect(test.transport.applyNodeManifest).toHaveBeenCalledWith(peer.id, [local], localInstanceId)
+  })
+
+  it('keeps node transfer pull-only for pull peers', async () => {
+    const pullPeer: SyncPeerView = { ...peer, direction: 'pull' }
+    const local = nodeEntry(localInstanceId, 'local-node', 10, 'a')
+    const remote = nodeEntry(remoteInstanceId, 'remote-node', 10, 'b')
+    const test = fakeCoordinator([remote], [local], {}, pullPeer)
+
+    await test.coordinator.run(peer.id)
+
+    expect(test.nodes.applyManifest).toHaveBeenCalledWith([remote], peer.name, 'peer')
+    expect(test.transport.applyNodeManifest).not.toHaveBeenCalled()
+  })
+
   it('merges session bundles after node transfer and reports session counts', async () => {
     const sessionPeer = { ...peer, syncSessions: true }
     const sessionEntry = (originInstanceId: string, originEntityId: string): SyncSessionEntry => ({
@@ -886,7 +907,8 @@ describe('sync coordinator', () => {
     await vi.waitFor(() => expect(fetchNodeManifest).toHaveBeenCalledTimes(1))
     expect(fetchNodeManifest).toHaveBeenCalledTimes(1)
     finishFetch?.({ protocolVersion: 1, instanceId: remoteInstanceId, records: [remote] })
-    await expect(first).resolves.toMatchObject({ imported: 1, exported: 0 })
+    await expect(first).resolves.toMatchObject({ imported: 1, exported: 1 })
+    expect(test.transport.applyNodeManifest).toHaveBeenCalledWith(peer.id, [local], localInstanceId)
     expect(test.progress.map((entry) => entry.lastRunStatus)).toEqual(['running', 'succeeded'])
   })
 

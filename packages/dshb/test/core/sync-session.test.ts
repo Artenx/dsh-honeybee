@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -22,7 +22,8 @@ import {
   type WorkspaceRegistryLike,
 } from '../../src/core/sync/session-sync.js'
 import { SyncSessionJournalStore } from '../../src/core/sync/session-journal.js'
-import type { SyncOrigin } from '../../src/core/sync/model.js'
+import { SyncPeerImportStore } from '../../src/core/sync/peer-imports.js'
+import { syncRecordKey, type SyncOrigin } from '../../src/core/sync/model.js'
 import type { NodeProfile } from '../../src/core/node-registry.js'
 import type { WorkspaceBinding } from '../../src/core/workspace-bindings.js'
 import type { SessionInstructionSnapshot } from '../../src/core/workspace-instructions.js'
@@ -402,6 +403,7 @@ function createEnvironment(kind: 'source' | 'target', options: EnvironmentOption
   const instructions = new MemoryInstructions()
   const workspaceInstructions = new WorkspaceInstructionStore(home)
   const journal = new SyncSessionJournalStore(home)
+  const peerImports = new SyncPeerImportStore(home)
   const workspaceRegistry: WorkspaceRegistryLike = options.omitPinning
     ? {
         list: () => workspaces.list(),
@@ -448,8 +450,9 @@ function createEnvironment(kind: 'source' | 'target', options: EnvironmentOption
     options.sessionTitle || options.sessionBlank !== undefined
       ? () => ({ ...(options.sessionTitle ? { title: options.sessionTitle } : {}), ...(options.sessionBlank ? { blank: true } : {}) })
       : undefined,
+    peerImports,
   )
-  return { home, state, persistence, workspaces, bindings, attachments, spills, instructions, journal, workspaceInstructions, service }
+  return { home, state, persistence, workspaces, bindings, attachments, spills, instructions, journal, peerImports, workspaceInstructions, service }
 }
 
 function addSourceSession(env: TestEnvironment, options: { id?: string; title?: string; spillLocator?: string } = {}): SessionId {
@@ -570,6 +573,40 @@ describe('session sync', () => {
       .find((metadata) => metadata.localEntityId === String(unreadableId))
     expect(record?.deleted).toBeFalsy()
     expect(bundle.entries.some((entry) => entry.metadata.localEntityId === String(unreadableId) && entry.metadata.deleted)).toBe(false)
+  })
+
+  it('persists the source peer for successfully imported sessions', async () => {
+    const source = createEnvironment('source')
+    addSourceSession(source)
+    const target = createEnvironment('target')
+    const peerId = 'p-0123456789abcdef01234567'
+
+    await target.service.applyBundle(await source.service.exportBundle(), 'source peer', peerId)
+
+    const localId = String(target.workspaces.list()[0]?.sessionIds[0])
+    expect(target.peerImports.list(peerId)).toContain(localId)
+    expect(new SyncPeerImportStore(target.home).list(peerId)).toContain(localId)
+  })
+
+  it('does not tombstone unrelated local records during the first bundle apply', async () => {
+    const source = createEnvironment('source')
+    addSourceSession(source)
+    const target = createEnvironment('target')
+    const orphanOrigin = { originInstanceId: 'i-local', originEntityId: 'orphan-session' }
+    const orphanKey = syncRecordKey('session', orphanOrigin)
+    target.state.update((draft) => {
+      draft.records[orphanKey] = {
+        kind: 'session',
+        ...orphanOrigin,
+        localEntityId: 'orphan-session',
+        revision: { physicalTimeMs: 1, logicalCounter: 0, writerInstanceId: 'i-local' },
+        contentDigest: `sha256:${'c'.repeat(64)}`,
+      }
+    })
+
+    await target.service.applyBundle(await source.service.exportBundle(), 'source peer', 'p-0123456789abcdef01234567')
+
+    expect(target.state.read().records[orphanKey]?.deleted).toBeFalsy()
   })
 
   it('marks imported copies of conflict-archived origins as archived in the catalog', async () => {
@@ -698,7 +735,7 @@ describe('session sync', () => {
     expect(eventChangedEntry?.metadata.contentDigest).not.toBe(headerDigest)
   })
 
-  it('uses the cached manifest for preflight before importing an empty bundle', async () => {
+  it('does not export a local manifest when applying an empty bundle', async () => {
     const source = createEnvironment('source')
     addSourceSession(source)
     addPlainSession(source, 'workspace-source', 'session-preflight-cache')
@@ -711,7 +748,7 @@ describe('session sync', () => {
       'p-0123456789abcdef01234567',
     )
 
-    expect(source.persistence.readEventPages - pagesBefore).toBe(1)
+    expect(source.persistence.readEventPages - pagesBefore).toBe(0)
   })
 
   it('survives a service restart with the persisted export cache', async () => {
@@ -1115,6 +1152,34 @@ describe('session sync', () => {
     expect(forwarded.entries[0]?.metadata.stateDigest).toBe(renamedBundle.entries[0]?.metadata.stateDigest)
   })
 
+  it('does not regress a newer workspace mapping when an older descriptor arrives with a newer session', async () => {
+    const source = createEnvironment('source')
+    addSourceSession(source)
+    const initial = await source.service.exportBundle()
+    const target = createEnvironment('target')
+    await target.service.applyBundle(initial, 'source peer', 'p-0123456789abcdef01234567')
+
+    source.workspaces.get('workspace-source')!.setTitle('Newer workspace title')
+    const renamed = await source.service.exportBundle()
+    await target.service.applyBundle(renamed, 'source peer', 'p-0123456789abcdef01234567')
+    const newerMapping = Object.values(target.state.read().workspaces)[0]!
+    const staleWorkspaceNewerSession = makeSyncSessionBundle(initial.instanceId, [{
+      ...initial.entries[0]!,
+      metadata: {
+        ...initial.entries[0]!.metadata,
+        revision: { physicalTimeMs: newerMapping.revision.physicalTimeMs + 1_000, logicalCounter: 0, writerInstanceId: initial.instanceId },
+      },
+    }], initial.skipped)
+
+    await target.service.applyBundle(staleWorkspaceNewerSession, 'source peer', 'p-0123456789abcdef01234567')
+
+    expect(Object.values(target.state.read().workspaces)[0]).toMatchObject({
+      revision: newerMapping.revision,
+      contentDigest: newerMapping.contentDigest,
+      title: 'Newer workspace title',
+    })
+  })
+
   it('archives an older branch and restores it as the active session', async () => {
     const source = createEnvironment('source')
     const sourceId = addSourceSession(source)
@@ -1292,6 +1357,18 @@ describe('session sync', () => {
     expect(target.persistence.sessions.size).toBe(0)
     expect(Object.values(target.state.read().records).find((record) => record.originEntityId === liveMetadata.originEntityId)?.deleted).toBe(true)
     expect(target.service.pendingPeerIds()).toEqual([])
+  })
+
+  it('counts bundle-level skips without reporting them as unmapped workspaces', async () => {
+    const target = createEnvironment('target')
+    const bundle = makeSyncSessionBundle('i-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', [], [
+      { sessionId: 'session-too-large', reason: 'session-payload-too-large' },
+    ])
+
+    const applied = await target.service.applyBundle(bundle, 'source peer', 'p-0123456789abcdef01234567')
+
+    expect(applied.skipped).toBe(1)
+    expect(applied.unmapped).toBe(0)
   })
 
   it('skips sessions whose remote workspace has no local node mapping', async () => {
@@ -1748,6 +1825,28 @@ describe('带外对象流', () => {
     const [transfer] = target.spills.transfers.values()
     expect(transfer.digest).toBe(deferredObject?.digest)
     await expect(target.service.objectInbox.read(deferredObject!.digest)).rejects.toBeInstanceOf(SyncSessionError)
+  })
+
+  it('keeps inbox objects referenced by a pending journal batch', async () => {
+    const env = createEnvironment('target')
+    const bytes = Buffer.from('pending object')
+    const digest = `sha256:${createHash('sha256').update(bytes).digest('hex')}`
+    await env.service.objectInbox.write(digest, bytes.length, (async function* () { yield bytes })())
+    env.journal.beginWithBundle(
+      'p-0123456789abcdef01234567',
+      'source peer',
+      `sha256:${'b'.repeat(64)}`,
+      [],
+      { protocolVersion: 1, entries: [{ objects: [{ digest }] }] },
+    )
+    const file = join(env.service.objectInbox.path, digest.slice('sha256:'.length))
+    const old = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    utimesSync(file, old, old)
+
+    expect(env.journal.pendingObjectDigests()).toContain(digest)
+    await expect(env.service.objectInbox.sweep(1_000, env.journal.pendingObjectDigests())).resolves.toBe(0)
+    expect(existsSync(file)).toBe(true)
+    await expect(env.service.objectInbox.sweep(1_000, new Set())).resolves.toBe(1)
   })
 
   it('收件箱写入器拒绝摘要不符的流并清理临时文件', async () => {

@@ -269,7 +269,8 @@ describe('node sync manifest', () => {
     expect(target.registry.get(imported.id)).toBeDefined()
 
     activeWorkspaces.length = 0
-    await target.service.reconcilePendingRemovals()
+    const retried = await target.service.applyManifest(tombstones, 'Peer A')
+    expect(retried.deleted).toBe(1)
     expect(target.registry.get(imported.id)).toBeUndefined()
     expect(target.bindings.list()).toEqual([])
     expect(target.service.view(imported.id)?.pendingRemoval).toBe(false)

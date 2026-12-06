@@ -10,12 +10,13 @@ import {
 } from '../../src/client/sync-peer-form.js'
 
 describe('sync peer form model', () => {
-  it('defaults to session sync disabled with no direction or schedule', () => {
+  it('defaults to bidirectional manual sync with session sync disabled', () => {
     expect(EMPTY_SYNC_PEER_FORM).toMatchObject({
+      direction: 'bidirectional',
+      schedule: 'manual',
+      syncNodes: true,
       sessionSync: 'off',
     })
-    expect(EMPTY_SYNC_PEER_FORM).not.toHaveProperty('direction')
-    expect(EMPTY_SYNC_PEER_FORM).not.toHaveProperty('schedule')
     expect(EMPTY_SYNC_PEER_FORM).not.toHaveProperty('enabled')
   })
 
@@ -49,6 +50,9 @@ describe('sync peer form model', () => {
       remoteDshHome: '/home/sync/.dsh',
       remoteProfile: 'web',
       remoteWebPort: 3090,
+      direction: 'pull',
+      schedule: 'every-5m',
+      syncNodes: false,
       syncSessions: true,
       mode: 'metadata',
       hasSecret: { hasPassword: false, hasKey: true, hasPassphrase: true },
@@ -59,6 +63,9 @@ describe('sync peer form model', () => {
       name: 'Peer',
       port: '2222',
       remoteWebPort: '3090',
+      direction: 'pull',
+      schedule: 'every-5m',
+      syncNodes: false,
       sessionSync: 'metadata',
     })
     expect(form.password).toBe('')
@@ -78,10 +85,14 @@ describe('sync peer form model', () => {
       passphrase: 'key phrase',
     })
 
-    expect(request.fields).toMatchObject({ name: 'Peer', host: 'peer.example', username: 'sync', port: 22 })
+    expect(request.fields).toMatchObject({
+      name: 'Peer', host: 'peer.example', username: 'sync', port: 22,
+      direction: 'bidirectional', schedule: 'manual', syncNodes: true,
+    })
     expect(request.fields).not.toHaveProperty('remoteDshHome')
     expect(request.fields.selection).toEqual({ mode: 'all', nodes: [], workspaces: [], sessions: [] })
     expect(request.secrets).toEqual({ privateKey: 'selected private key', passphrase: 'key phrase' })
+    expect(buildSyncPeerFormRequest({ ...EMPTY_SYNC_PEER_FORM, syncNodes: false }).fields.syncNodes).toBe(false)
   })
 
   it('round-trips an explicit stable-origin selection scope', () => {
@@ -101,6 +112,7 @@ describe('sync peer form model', () => {
       authKind: 'password' as const,
       direction: 'pull' as const,
       schedule: 'manual' as const,
+      syncNodes: true,
       syncSessions: true,
       enabled: true,
       selection,

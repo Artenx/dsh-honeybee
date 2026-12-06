@@ -32,6 +32,7 @@ import type {
 } from './model.js'
 import { SyncStateStore } from './stores.js'
 import { SyncSessionJournalStore } from './session-journal.js'
+import type { SyncPeerImportStore } from './peer-imports.js'
 import { SyncSessionExportCacheStore } from './export-cache.js'
 import { MAX_SESSION_OBJECT_INLINE_BYTES, MAX_SESSION_OBJECT_STREAM_BYTES, MAX_SYNC_TRANSFER_BYTES } from './protocol.js'
 
@@ -333,8 +334,8 @@ export class SyncSessionObjectInbox {
     } catch {}
   }
 
-  /** TTL 清扫：删除超过 maxAgeMs 未修改的孤儿文件。 */
-  async sweep(maxAgeMs = 24 * 60 * 60 * 1000): Promise<number> {
+  /** TTL 清扫：删除超过 maxAgeMs 未修改的孤儿文件；pending journal 引用对象保留。 */
+  async sweep(maxAgeMs = 24 * 60 * 60 * 1000, protectedDigests: ReadonlySet<string> = new Set()): Promise<number> {
     let entries: Dirent[]
     try {
       entries = await readdir(this.root, { withFileTypes: true })
@@ -345,6 +346,8 @@ export class SyncSessionObjectInbox {
     let removed = 0
     for (const entry of entries) {
       if (!entry.isFile() || !/^[a-f0-9]{64}(\.|$)/.test(entry.name)) continue
+      const digest = entry.name.split('.')[0]
+      if (protectedDigests.has(digest) || protectedDigests.has(`sha256:${digest}`)) continue
       const file = join(this.root, entry.name)
       try {
         const stats: Stats = await statFs(file)
@@ -1922,6 +1925,7 @@ export class SyncSessionService {
     home?: string,
     workspaceInstructions?: WorkspaceInstructionStore,
     private readonly getSessionProjection?: (header: SessionHeader) => { title?: string; blank?: boolean } | undefined,
+    private readonly peerImports?: SyncPeerImportStore,
   ) {
     this.exportCacheStore = new SyncSessionExportCacheStore(home)
     this.objectInbox = new SyncSessionObjectInbox(home)
@@ -2723,7 +2727,6 @@ export class SyncSessionService {
       (pendingBatch.bundleDigest !== transferredBundle.digest || pendingBatch.peerId !== peerId)) {
       throw new SyncSessionError('journal-bundle-mismatch', '会话 journal batch 与 bundle 不匹配')
     }
-    if (!pendingBatch) await this.exportBundleNow({ manifestOnly: true })
     const bundle = await this.expandEventDeltas(transferredBundle)
     pendingBatch ??= recoveryBatch ?? this.journal.findBatch(peerId, bundle.digest)
     if (pendingBatch && (pendingBatch.bundleDigest !== bundle.digest || pendingBatch.peerId !== peerId)) {
@@ -2752,8 +2755,8 @@ export class SyncSessionService {
     const attachmentImportCache = new Map<string, ImportedSessionObjectRef>()
     // 带外对象水合时消费的收件箱 digest；apply 成功后统一删除。
     const inboxConsumed = new Set<string>()
+    const importedPeerSessionIds = new Set<string>()
     result.skipped += bundle.skipped.length
-    result.unmapped += bundle.skipped.length
     const workspaceOrders = new Map<string, Array<{ id: SessionId; position: number }>>()
     const plannedSessionIds = new Map<string, SessionId>()
     for (const entry of bundle.entries) {
@@ -2856,11 +2859,13 @@ export class SyncSessionService {
               await entryWorkspace.attachSession(sessionId)
               queueWorkspaceOrder(entryWorkspace.id, sessionId, entry.workspacePosition ?? 0)
             }
+            if (resolvedImportedVia === 'peer' && current.importedVia === 'peer') importedPeerSessionIds.add(current.localEntityId)
             result.skipped += 1
             continue
           }
           if (!current.deleted && entry.metadata.contentDigest === current.contentDigest && (await this.requirePersistence().stat(makeSessionId(current.localEntityId)))) {
             await this.applyMembershipOnly(entry, current, safeSourceName, entryWorkspace, resolvedImportedVia)
+            if (resolvedImportedVia === 'peer' && current.importedVia === 'peer') importedPeerSessionIds.add(current.localEntityId)
             result.updated += 1
             queueWorkspaceOrder(entryWorkspace.id, makeSessionId(current.localEntityId), entry.workspacePosition ?? 0)
             continue
@@ -2891,6 +2896,7 @@ export class SyncSessionService {
 
         const existed = (await this.requirePersistence().stat(prepared.localSessionId)) !== undefined
         await this.applyPrepared(prepared)
+        if (prepared.importedVia === 'peer') importedPeerSessionIds.add(String(prepared.localSessionId))
         if (prepared.branchId) result.archived += 1
         else if (existed) result.updated += 1
         else result.created += 1
@@ -2898,6 +2904,7 @@ export class SyncSessionService {
         queueWorkspaceOrder(prepared.workspaceId, prepared.localSessionId, prepared.workspacePosition)
       }
 
+      if (importedPeerSessionIds.size > 0) this.peerImports?.addMany(peerId, [...importedPeerSessionIds])
       await this.orderWorkspaceSessions(workspaceOrders)
       this.journal.complete(batchId)
       this.exportCacheStore.flush()
@@ -3361,11 +3368,18 @@ export class SyncSessionService {
         prepared.workspace.originWorkspaceId,
         prepared.workspace.remotePath,
       )
-      state.workspaces[mappingKey] = {
-        ...prepared.workspace,
-        localWorkspaceId: prepared.workspaceId,
-        localPath: prepared.workspacePath,
-        localNodeId: binding.nodeId,
+      const currentMapping = state.workspaces[mappingKey]
+      const mappingComparison = currentMapping
+        ? compareSyncRevision(prepared.workspace.revision, currentMapping.revision)
+        : 1
+      if (!currentMapping || mappingComparison > 0 ||
+        (mappingComparison === 0 && currentMapping.contentDigest === prepared.workspace.contentDigest)) {
+        state.workspaces[mappingKey] = {
+          ...prepared.workspace,
+          localWorkspaceId: prepared.workspaceId,
+          localPath: prepared.workspacePath,
+          localNodeId: binding.nodeId,
+        }
       }
       if (prepared.branchId) {
         state.archives[prepared.branchId] = {

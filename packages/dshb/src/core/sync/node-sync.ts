@@ -454,7 +454,20 @@ export class SyncNodeService {
           if (metadata.contentDigest !== current.contentDigest || Boolean(metadata.deleted) !== Boolean(current.deleted)) {
             throw new SyncNodeManifestError('conflicting node records share the same revision')
           }
-          result.skipped += 1
+          if (metadata.deleted && current.pendingRemoval) {
+            if (this.hasActiveBinding(current.localEntityId)) {
+              result.pendingRemoval += 1
+            } else {
+              await this.removeNodeAndStaleBindings(current.localEntityId)
+              const completed = { ...current, pendingRemoval: false }
+              records.set(key, completed)
+              changed.set(key, completed)
+              this.saveRecord(completed)
+              result.deleted += 1
+            }
+          } else {
+            result.skipped += 1
+          }
           continue
         }
       }

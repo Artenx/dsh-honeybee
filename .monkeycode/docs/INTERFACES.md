@@ -31,7 +31,10 @@ interface SyncPeer {
   remoteWebPort?: number
   direction: 'pull' | 'bidirectional'
   schedule: 'manual' | 'every-5m'
+  mode?: 'full' | 'metadata'
+  syncNodes?: boolean
   syncSessions: boolean
+  selection?: SyncSelection
   enabled: boolean
   hostKeyFingerprint?: string
 }
@@ -82,7 +85,7 @@ SSH `password`、`privateKey` 和 `passphrase` 通过 `credentialKey('dshb-core'
 - `syncCoordinator`：运行单向 pull 或双向 HLC 节点协调，按 peer 防重入并提交成功水位。
 - `syncScheduler`：为启用且设为 `every-5m` 的 peer 注册进程内 300 秒定时器；停用/删除时清理定时器，Cordis dispose 时统一停止。
 - `syncNodeService`：串行化节点 manifest 导出、导入和本地删除事务，协调任务共享节点状态时保持 HLC 单调。
-- `syncSessionService`：导出、校验并应用远程工作区会话 bundle；管理 workspace mapping、批次 journal、冲突归档和恢复。
+- `syncSessionService`：导出、校验并应用远程工作区会话 bundle；管理 workspace mapping、批次 journal、冲突归档和恢复。成功导入的 peer 会话写入 `sync-peer-imports.json`，journal 完成后仍可通过 `/api/dshb/sync/session-origin` 解析来源。
 - `syncOfflineArchiveService`：生成或验证 `.dshb-sync` 加密归档，流式写入/解密 staging，预检 revision 与空间，并通过离线 journal 恢复节点/会话两阶段导入。
 
 `SyncStateStore` 提供 `instanceId()`、`read()`、`update()`、`nextRevision()` 和 `observeRevision()`。读取损坏状态会失败关闭；更新通过验证后的新状态原子写入。
@@ -96,6 +99,8 @@ SSH `password`、`privateKey` 和 `passphrase` 通过 `credentialKey('dshb-core'
 - 活动 workspace 仍绑定待删除节点时，服务保留 profile/credentials、标记 `pendingRemoval` 并阻止新绑定；工作区解除后由节点列表刷新触发清理。
 - Manifest 不携带源端 SSH keyPath；缺少可迁移密码/私钥时记录 `credentialsRequired`，允许目标实例继续使用其本地凭据。
 - `syncSessions: true` 时，协调器交换符合远程工作区范围的 session、事件、附件、spill 对象、项目指令快照和 workspace membership；`local-host`、`local-docker` 与 cwd 不匹配的记录不会导出。
+- 超限会话的原始 `session.v4.jsonl.zstd` 通过 `/api/dshb/sync/internal/sessions/file` 流式返回，路径由 mirror 推导的真实 `DSH_HOME` 与 DSH projectKey 生成。
+- 带外对象收件箱按 24 小时清理孤儿文件；pending journal bundle 引用的对象摘要会被保护，避免恢复时出现 `object-missing`。
 - 会话导入按 origin 和远端路径映射到本地镜像工作区，重写 cwd、SessionId、父会话和对象引用；等版本冲突会显式失败，较旧日志作为稳定 branchId 归档并可恢复。journal 在启动时重放未完成批次。
 
 ## 离线归档

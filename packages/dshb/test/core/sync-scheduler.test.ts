@@ -88,6 +88,27 @@ describe('SyncScheduler', () => {
     stop()
   })
 
+  it('retries a transient peer-list failure without waiting for a peer change', async () => {
+    vi.useFakeTimers()
+    class FlakyPeerManager extends FakePeerManager {
+      calls = 0
+      override async list(): Promise<SyncPeerView[]> {
+        this.calls += 1
+        if (this.calls === 1) throw new Error('temporary state read failure')
+        return super.list()
+      }
+    }
+    const manager = new FlakyPeerManager([basePeer])
+    const coordinator = { run: vi.fn(async () => ({})) }
+    const scheduler = new SyncScheduler(manager as never, coordinator as never, 300_000)
+    const stop = scheduler.start()
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(manager.calls).toBe(2)
+    expect(vi.getTimerCount()).toBe(1)
+    stop()
+  })
+
   it('keeps independent timers for multiple peers', async () => {
     vi.useFakeTimers()
     const secondPeer = { ...basePeer, id: 'p-1123456789abcdef01234567', name: 'Second peer' }

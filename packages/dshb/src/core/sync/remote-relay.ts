@@ -91,10 +91,10 @@ export class RemoteRelayService {
   }
 
   /** 打开到远端回环端口的 SSH direct-tcpip 通道；调用方负责 close()。 */
-  async openChannel(peerId: string): Promise<DirectChannel & { peerRemotePort: number }> {
+  async openChannel(peerId: string, scope: 'sync' | 'interactive' = 'interactive'): Promise<DirectChannel & { peerRemotePort: number }> {
     const authority = await this.remoteAuthority(peerId)
     const remotePort = Number(authority.slice(authority.lastIndexOf(':') + 1))
-    const { peer, client, stream } = await this.transport.openDirectChannel(peerId, '127.0.0.1', remotePort)
+    const { peer, client, stream } = await this.transport.openDirectChannel(peerId, '127.0.0.1', remotePort, scope)
     return {
       client,
       socket: stream as unknown as Duplex,
@@ -347,9 +347,10 @@ export class RemoteRelayService {
       headers: Record<string, string | undefined>
       body?: Buffer
       cookie?: RelayCookie
+      scope?: 'sync' | 'interactive'
     },
   ): Promise<{ status: number; body: Buffer; contentType: string }> {
-    const channel = await this.openChannel(peerId)
+    const channel = await this.openChannel(peerId, request.scope)
     try {
       return await new Promise((resolve, reject) => {
         const req = httpRequest({
@@ -421,6 +422,7 @@ export class RemoteRelayService {
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body,
       cookie,
+      scope: 'sync',
     })
     if (result.status !== 200) {
       throw new RemoteRelayError('internal-request-failed', `remote internal endpoint returned ${result.status}`)

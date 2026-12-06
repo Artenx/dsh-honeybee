@@ -44,7 +44,7 @@ packages/dshb/test/ # Vitest 测试
 
 ### Sidebar Workspace Node Badge
 
-**职责**：在左侧边栏的 DSH 原生工作区行内显示所属工作节点的云朵图标；远程 SSH/Docker 工作区用云朵替换目录图标，本地节点保留目录图标。悬浮或键盘焦点展示节点全名、类型、在线状态和远端路径。
+**职责**：在左侧边栏的 DSH 原生工作区行内显示所属工作节点的云朵图标；远程 SSH/Docker 工作区用云朵替换目录图标，本地节点保留目录图标。云朵默认与目录图标同色，异常状态使用警告/错误色。悬浮或键盘焦点展示节点全名、类型、在线状态和远端路径。
 **位置**：`packages/dshb/src/client/workspace-node-badge.ts`、`packages/dshb/src/client/workspace-node-badge-model.ts`。
 **接入点**：客户端入口安装 DOM 装饰器；节点或绑定变更后通过 `dshb:nodes-changed`、`dshb:workspace-bindings-changed` 与 `dshb:sync-peers-changed` 事件刷新。归属解析优先使用 `workspaceId` 精确匹配，未命中时使用规范化后的镜像路径精确匹配。
 
@@ -61,7 +61,7 @@ packages/dshb/test/ # Vitest 测试
 
 ### Sync Foundation
 
-**职责**：peer 管理 API 和设置表单，隔离 SSH 秘密到 DSH credentials，校验 SSH host key，提供 loopback handshake、节点与会话 manifest、工作区映射、冲突归档恢复、HLC 协调、定时调度、运行进度、有界传输帧及口令加密离线归档。
+**职责**：peer 管理 API 和设置表单，隔离 SSH 秘密到 DSH credentials，校验 SSH host key，提供 loopback handshake、节点与会话 manifest、工作区映射、冲突归档恢复、HLC 协调、手动/五分钟调度、运行进度、有界传输帧及口令加密离线归档。会话导入通过持久化 peer 索引保留“打开远端会话”来源；pending journal 引用的带外对象免于 TTL 清理。
 **位置**：`packages/dshb/src/core/sync/`
 **接入点**：`dshb-core` 提供 `syncPeerStore`、`syncStateStore`、`syncNodeService`、`syncSessionService`、`syncOfflineArchiveService`、`syncPeerManager`、`syncCoordinator` 和 `syncScheduler` 服务，并注册 peer、会话归档、内部传输和离线包路由。
 
@@ -92,6 +92,7 @@ graph TD
 - `$DSH_HOME/dshb/sync-peers.json`：peer 连接元数据，不接受密码、私钥或 passphrase 字段。
 - `$DSH_HOME/dshb/sync-state.json`：HLC 时钟、peer 水位和来源记录元数据。
 - `$DSH_HOME/dshb/sync-session-journal.json`：会话批次恢复索引；bundle 与 prepared session 暂存于 `sync-session-staging/`。
+- `$DSH_HOME/dshb/sync-peer-imports.json`：按需导入或完整同步成功后的本地会话→来源 peer 持久化索引。
 - `$DSH_HOME/dshb/sync-offline-journal.json`：离线导入节点/会话阶段状态；已认证 ZIP 留在关联 offline staging 目录直至两阶段完成。
 - `$DSH_HOME/dshb/sync-offline-staging-*`：离线导入的加密文件和已认证解密 ZIP 暂存目录，操作结束后清理。
 - JSON 文件以临时文件写入后原子重命名，文件权限为 `0600`；损坏的身份或状态会显式报错，避免自动重建导致来源身份漂移。

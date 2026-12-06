@@ -83,6 +83,18 @@ describe('sync peer credentials and metadata', () => {
     expect((await manager.get(created.id))?.hasSecret.hasKey).toBe(true)
   })
 
+  it('serializes concurrent peer updates so independent fields are preserved', async () => {
+    const { manager } = createManager()
+    const created = await manager.create(peerDraft, { privateKey: 'KEY' })
+
+    await Promise.all([
+      manager.update(created.id, { name: 'Renamed peer' }),
+      manager.update(created.id, { schedule: 'every-5m' }),
+    ])
+
+    expect(await manager.get(created.id)).toMatchObject({ name: 'Renamed peer', schedule: 'every-5m' })
+  })
+
   it('drops credentials for the previous auth method when the method changes', async () => {
     const { manager, credentials } = createManager()
     const created = await manager.create(peerDraft, { privateKey: 'OLD KEY', passphrase: 'OLD PHRASE' })

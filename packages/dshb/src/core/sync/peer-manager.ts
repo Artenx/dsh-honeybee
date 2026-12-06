@@ -137,12 +137,19 @@ function asInputError(error: unknown): SyncPeerInputError {
 
 export class SyncPeerManager {
   private readonly listeners = new Set<SyncPeerChangeListener>()
+  private mutationTail: Promise<void> = Promise.resolve()
 
   constructor(
     private readonly peers: SyncPeerStore,
     private readonly state: SyncStateStore,
     private readonly credentials: CredentialsLike,
   ) {}
+
+  private serializeMutation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.mutationTail.then(operation)
+    this.mutationTail = result.then(() => undefined, () => undefined)
+    return result
+  }
 
   async list(): Promise<SyncPeerView[]> {
     return Promise.all(this.peers.list().map((peer) => this.view(peer)))
@@ -196,6 +203,10 @@ export class SyncPeerManager {
   }
 
   async create(draftValue: unknown, secretsValue?: unknown): Promise<SyncPeerView> {
+    return this.serializeMutation(() => this.createNow(draftValue, secretsValue))
+  }
+
+  private async createNow(draftValue: unknown, secretsValue?: unknown): Promise<SyncPeerView> {
     let draft: SyncPeerDraft
     let secrets: SyncPeerSecrets | undefined
     try {
@@ -228,6 +239,10 @@ export class SyncPeerManager {
   }
 
   async update(id: string, patchValue: unknown, secretsValue?: unknown): Promise<SyncPeerView> {
+    return this.serializeMutation(() => this.updateNow(id, patchValue, secretsValue))
+  }
+
+  private async updateNow(id: string, patchValue: unknown, secretsValue?: unknown): Promise<SyncPeerView> {
     const current = this.peers.get(id)
     if (!current) throw new SyncPeerNotFoundError(id)
 
@@ -274,6 +289,10 @@ export class SyncPeerManager {
   }
 
   async remove(id: string): Promise<boolean> {
+    return this.serializeMutation(() => this.removeNow(id))
+  }
+
+  private async removeNow(id: string): Promise<boolean> {
     if (!this.peers.get(id)) return false
     this.peers.remove(id)
     this.notify(id, undefined)

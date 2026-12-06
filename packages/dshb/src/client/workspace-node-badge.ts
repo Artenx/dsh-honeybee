@@ -44,11 +44,8 @@ function ensureStyle(): HTMLStyleElement {
   const style = document.createElement('style')
   style.dataset.dshbWorkspaceNodeBadgeStyle = ''
   style.textContent = `
-.dshb-workspace-node-badge{--dshb-node-accent:var(--dsw-alias-label-secondary);display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;padding:0;border:0;background:transparent;color:var(--dshb-node-accent);cursor:default;user-select:none;vertical-align:middle;opacity:.9;transition:opacity .12s ease}
-.dshb-workspace-node-badge[data-node-type="local-host"]{--dshb-node-accent:var(--dsw-alias-label-tertiary)}
-.dshb-workspace-node-badge[data-node-type="local-docker"]{--dshb-node-accent:var(--dsw-alias-state-business-primary)}
-.dshb-workspace-node-badge[data-node-type="remote-ssh"]{--dshb-node-accent:var(--dsw-alias-state-success-primary)}
-.dshb-workspace-node-badge[data-node-type="remote-docker"]{--dshb-node-accent:var(--dsw-alias-brand-primary,var(--dsw-alias-state-business-primary))}
+.dshb-workspace-node-badge{--dshb-node-accent:var(--dsw-alias-label-tertiary);display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px;padding:0;border:0;background:transparent;color:var(--dshb-node-accent);cursor:default;user-select:none;vertical-align:middle;opacity:.9;transition:opacity .12s ease}
+[data-row-key^="workspace:"]:has(> [class*="folderActive"]) > [data-dshb-workspace-node-badge]{--dshb-node-accent:var(--dsw-alias-state-business-primary)}
 .dshb-workspace-node-badge svg{width:15px;height:15px;flex:none}
 .dshb-workspace-node-badge:hover{opacity:1}
 .dshb-workspace-node-badge[data-tone="muted"]{--dshb-node-accent:var(--dsw-alias-label-tertiary)}

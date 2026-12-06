@@ -270,6 +270,9 @@ function validateRecord(value: unknown): SyncRecordMetadata {
       throw new Error(`Invalid sync record field: ${key}`)
     }
   }
+  if (typeof value.contentDigest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value.contentDigest)) {
+    throw new Error('Invalid sync record content digest')
+  }
   if (value.stateDigest !== undefined && (typeof value.stateDigest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(value.stateDigest))) {
     throw new Error('Invalid sync record state digest')
   }

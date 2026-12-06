@@ -1,4 +1,4 @@
-import type { SyncSelection } from '../core/sync/model.js'
+import type { SyncDirection, SyncSchedule, SyncSelection } from '../core/sync/model.js'
 
 export interface SyncPeerSecretFlags {
   hasPassword: boolean
@@ -21,6 +21,9 @@ export interface SyncPeerForm {
   remoteDshHome: string
   remoteProfile: string
   remoteWebPort: string
+  direction: SyncDirection
+  schedule: SyncSchedule
+  syncNodes: boolean
   sessionSync: SessionSyncChoice
   selection: SyncSelection
 }
@@ -49,6 +52,9 @@ export const EMPTY_SYNC_PEER_FORM: SyncPeerForm = {
   remoteDshHome: '',
   remoteProfile: '',
   remoteWebPort: '',
+  direction: 'bidirectional',
+  schedule: 'manual',
+  syncNodes: true,
   sessionSync: 'off',
   selection: { mode: 'all', nodes: [], workspaces: [], sessions: [] },
 }
@@ -85,6 +91,9 @@ export function toSyncPeerForm(peer: SyncPeerFormView): SyncPeerForm {
     remoteDshHome: peer.remoteDshHome ?? '',
     remoteProfile: peer.remoteProfile ?? '',
     remoteWebPort: peer.remoteWebPort == null ? '' : String(peer.remoteWebPort),
+    direction: peer.direction,
+    schedule: peer.schedule,
+    syncNodes: peer.syncNodes ?? true,
     sessionSync: peer.syncSessions ? (peer.mode === 'metadata' ? 'metadata' : 'full') : 'off',
     selection: peer.selection ?? { mode: 'all', nodes: [], workspaces: [], sessions: [] },
   }
@@ -92,7 +101,7 @@ export function toSyncPeerForm(peer: SyncPeerFormView): SyncPeerForm {
 
 /**
  * 把表单归一化为保存请求：
- * - 工作节点配置恒同步；方向与时机逻辑已取消（双向交换、仅手动触发）。
+ * - 工作节点配置是否同步由 mode/syncNodes 决定；方向与时机按表单持久化。
  * - 「打开远端会话」（wss 实时访问）不依赖手动同步，元数据同步无需传输离线文件。
  */
 export function buildSyncPeerFormRequest(form: SyncPeerForm): SyncPeerFormRequest {
@@ -103,10 +112,10 @@ export function buildSyncPeerFormRequest(form: SyncPeerForm): SyncPeerFormReques
     port: Number(form.port),
     username: form.username.trim(),
     authKind: form.authKind,
-    direction: 'bidirectional',
-    schedule: 'manual',
+    direction: form.direction,
+    schedule: form.schedule,
     mode: form.sessionSync === 'metadata' ? 'metadata' : 'full',
-    syncNodes: true,
+    syncNodes: form.syncNodes,
     syncSessions,
     selection: form.selection,
     enabled: true,

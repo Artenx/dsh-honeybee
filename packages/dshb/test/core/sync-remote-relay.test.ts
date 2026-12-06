@@ -104,7 +104,7 @@ describe('remote relay service', () => {
       expect(envelope).toMatchObject({ type: 'client-request', method: 'session/list', payload: { limit: 10 } })
       expect(typeof envelope.rpcId).toBe('string')
       expect(harness.seenCookies).toEqual([])
-      expect(harness.transport.openDirectChannel).toHaveBeenCalledWith(peerId, '127.0.0.1', port)
+      expect(harness.transport.openDirectChannel).toHaveBeenCalledWith(peerId, '127.0.0.1', port, 'interactive')
     } finally {
       server.close()
     }

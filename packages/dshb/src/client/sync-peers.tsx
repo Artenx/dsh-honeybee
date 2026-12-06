@@ -693,9 +693,42 @@ export function SyncPeersSection(): ReactElement {
         {/* 同步策略 */}
         <div style={{ ...groupTitle, marginTop: 20 }}>同步策略</div>
 
+        <div className="dshb-sync-two-col">
+          <div style={field}>
+            <span style={label}>同步方向</span>
+            <select style={inputStyle} value={form.direction}
+              onChange={(e) => setForm((c) => ({ ...c, direction: e.target.value as SyncPeerForm['direction'] }))}>
+              <option value="pull">单向拉取</option>
+              <option value="bidirectional">双向同步</option>
+            </select>
+          </div>
+          <div style={field}>
+            <span style={label}>同步时机</span>
+            <select style={inputStyle} value={form.schedule}
+              onChange={(e) => setForm((c) => ({ ...c, schedule: e.target.value as SyncPeerForm['schedule'] }))}>
+              <option value="manual">手动同步</option>
+              <option value="every-5m">每 5 分钟</option>
+            </select>
+          </div>
+        </div>
+
         <div style={field}>
           <span style={label}>工作节点配置</span>
-          <div style={hint}>点击「立即同步」时从远端 DSH 实例拉取。</div>
+          {form.sessionSync === 'metadata' && (
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, marginBottom: 4 }}>
+              <input
+                type="checkbox"
+                checked={form.syncNodes}
+                onChange={(e) => setForm((c) => ({ ...c, syncNodes: e.target.checked }))}
+              />
+              元数据模式下同时同步工作节点配置
+            </label>
+          )}
+          <div style={hint}>
+            {form.direction === 'pull'
+              ? '仅从远端 DSH 实例拉取节点配置。'
+              : '双向同步本机与远端 DSHB 实例的节点配置，包括新增、修改和删除。'}
+          </div>
         </div>
 
         <div style={field}>

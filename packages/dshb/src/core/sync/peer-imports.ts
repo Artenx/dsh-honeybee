@@ -28,13 +28,26 @@ export class SyncPeerImportStore {
   }
 
   add(peerId: string, localSessionId: string): void {
+    this.addMany(peerId, [localSessionId])
+  }
+
+  addMany(peerId: string, localSessionIds: readonly string[]): void {
     this.assertPeerId(peerId)
-    if (!localSessionId || localSessionId.length > 512 || /[\u0000-\u001f\u007f]/.test(localSessionId)) {
-      throw new Error('invalid imported session ID')
-    }
     const data = this.load()
     const ids = data.peers[peerId] ?? []
-    if (!ids.includes(localSessionId)) data.peers[peerId] = [...ids, localSessionId]
+    const next = new Set(ids)
+    let changed = false
+    for (const localSessionId of localSessionIds) {
+      if (!localSessionId || localSessionId.length > 512 || /[\u0000-\u001f\u007f]/.test(localSessionId)) {
+        throw new Error('invalid imported session ID')
+      }
+      if (!next.has(localSessionId)) {
+        next.add(localSessionId)
+        changed = true
+      }
+    }
+    if (!changed) return
+    data.peers[peerId] = [...next]
     this.save()
   }
 

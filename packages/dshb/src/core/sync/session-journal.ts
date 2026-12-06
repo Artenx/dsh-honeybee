@@ -80,6 +80,23 @@ function atomicWrite(path: string, value: unknown): void {
   }
 }
 
+function collectObjectDigests(value: unknown, digests: Set<string>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectObjectDigests(item, digests)
+    return
+  }
+  if (value === null || typeof value !== 'object') return
+  const record = value as Record<string, unknown>
+  if (Array.isArray(record.objects)) {
+    for (const object of record.objects) {
+      if (object !== null && typeof object === 'object' && typeof (object as Record<string, unknown>).digest === 'string') {
+        digests.add((object as Record<string, unknown>).digest as string)
+      }
+    }
+  }
+  for (const nested of Object.values(record)) collectObjectDigests(nested, digests)
+}
+
 export class SyncSessionJournalStore {
   private readonly home: string
   private readonly filePath: string
@@ -165,6 +182,19 @@ export class SyncSessionJournalStore {
       importedVia: batch.importedVia ?? 'peer',
       allowSameInstance: batch.allowSameInstance ?? false,
     }))
+  }
+
+  /** pending batch 仍需水合的对象摘要；收件箱 TTL 清理必须保留这些文件。 */
+  pendingObjectDigests(): Set<string> {
+    const digests = new Set<string>()
+    for (const batch of this.pendingBatches()) {
+      try {
+        collectObjectDigests(this.readBundle(batch.batchId), digests)
+      } catch {
+        // 损坏或缺失 bundle 由 recoverPending 报错；TTL 清扫不因此完全停摆。
+      }
+    }
+    return digests
   }
 
   findBatch(peerId: string, bundleDigest: string): {

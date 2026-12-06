@@ -78,6 +78,20 @@ describe('sync peer model and persistence', () => {
     expect(parseSyncPeer({ ...peerDraft, id: 'peer-1', mode: 'metadata' }).mode).toBe('metadata')
   })
 
+  it('preserves direction, schedule, and syncNodes across parsing', () => {
+    expect(parseSyncPeer({
+      ...peerDraft,
+      id: 'peer-1',
+      direction: 'bidirectional',
+      schedule: 'every-5m',
+      syncNodes: false,
+    })).toMatchObject({
+      direction: 'bidirectional',
+      schedule: 'every-5m',
+      syncNodes: false,
+    })
+  })
+
   it('persists a selected sync scope by stable origin and normalized workspace path', () => {
     const selection = {
       mode: 'selected',
@@ -148,6 +162,23 @@ describe('sync state persistence', () => {
     expect(statSync(join(home, 'dshb', 'instance-id')).mode & 0o777).toBe(0o600)
   })
 
+  it('rejects record metadata with a malformed content digest', () => {
+    const store = new SyncStateStore(createHome())
+    const instanceId = store.instanceId()
+    const metadata: SyncRecordMetadata = {
+      kind: 'node',
+      originInstanceId: instanceId,
+      originEntityId: 'node-a',
+      localEntityId: 'node-a',
+      revision: store.nextRevision(100),
+      contentDigest: 'sha256:abc',
+    }
+
+    expect(() => store.update((state) => {
+      state.records[syncRecordKey('node', metadata)] = metadata
+    })).toThrow('content digest')
+  })
+
   it('persists HLC revisions and record mappings across store instances', () => {
     const home = createHome()
     const store = new SyncStateStore(home)
@@ -159,7 +190,7 @@ describe('sync state persistence', () => {
       originEntityId: 'node-a',
       localEntityId: 'node-a',
       revision,
-      contentDigest: 'sha256:abc',
+      contentDigest: `sha256:${'a'.repeat(64)}`,
     }
 
     store.update((state) => {

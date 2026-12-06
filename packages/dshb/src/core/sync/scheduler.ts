@@ -17,6 +17,8 @@ export class SyncScheduler {
     let generation = 0
     let refreshNeeded = false
     let refreshing: Promise<void> | undefined
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let retryDelayMs = 1_000
 
     const clearTimer = (peerId: string): void => {
       const timer = timers.get(peerId)
@@ -49,7 +51,20 @@ export class SyncScheduler {
           try {
             peers = await this.peers.list()
           } catch {
+            if (!stopped && retryTimer === undefined) {
+              retryTimer = setTimeout(() => {
+                retryTimer = undefined
+                refresh()
+              }, retryDelayMs)
+              retryTimer.unref?.()
+              retryDelayMs = Math.min(retryDelayMs * 2, 30_000)
+            }
             break
+          }
+          retryDelayMs = 1_000
+          if (retryTimer !== undefined) {
+            clearTimeout(retryTimer)
+            retryTimer = undefined
           }
           if (observedGeneration !== generation) {
             refreshNeeded = true
@@ -78,6 +93,8 @@ export class SyncScheduler {
     return () => {
       if (stopped) return
       stopped = true
+      generation += 1
+      if (retryTimer !== undefined) clearTimeout(retryTimer)
       unsubscribe()
       for (const timer of timers.values()) clearInterval(timer)
       timers.clear()

@@ -101,6 +101,7 @@ export function apply(ctx: Context): void {
       }
       return result
     },
+    syncPeerImports,
   )
   const syncOfflineArchives = new SyncOfflineArchiveService(syncNodes, syncSessions, undefined, undefined, syncState)
   try {
@@ -172,16 +173,20 @@ export function apply(ctx: Context): void {
         remoteSessionId = archive.originSessionId
         recordKey = archive.branchId
       }
-      const peerId = sessionJournal.peerIdForRecordKey(recordKey)
+      const enabledPeers = syncPeers.list().filter((peer) => peer.enabled)
+      const journalPeerId = sessionJournal.peerIdForRecordKey(recordKey)
+      const peerId = journalPeerId && enabledPeers.some((peer) => peer.id === journalPeerId)
+        ? journalPeerId
+        : enabledPeers.find((peer) => syncPeerImports.list(peer.id).includes(sessionId))?.id
       if (!peerId) return undefined
-      return syncPeers.list().some((p) => p.id === peerId && p.enabled) ? { peerId, remoteSessionId } : undefined
+      return { peerId, remoteSessionId }
     },
   })
   ctx.effect(() => {
     const stopScheduler = syncScheduler.start()
     // 带外对象收件箱 TTL 清扫：apply 失败/进程中断留下的孤儿文件按天回收。
     const inboxSweeper = setInterval(() => {
-      void syncSessions.objectInbox.sweep().catch(() => {})
+      void syncSessions.objectInbox.sweep(24 * 60 * 60 * 1000, sessionJournal.pendingObjectDigests()).catch(() => {})
     }, 60 * 60 * 1000)
     inboxSweeper.unref()
     let disposed = false

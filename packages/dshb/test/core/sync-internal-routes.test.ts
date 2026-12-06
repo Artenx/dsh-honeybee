@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import { Writable } from 'node:stream'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -265,17 +266,22 @@ describe('loopback sync handshake route', () => {
     const serve = async (sessionId: string, remotePath: string): Promise<{ status: number; body: unknown }> => {
       const request = new MockRequest('POST', '127.0.0.1', '127.0.0.1:3080', '/api/dshb/sync/internal/sessions/file')
       request.headers['content-type'] = 'application/json'
-      const response = {
-        status: 0,
-        body: undefined as unknown,
-        writeHead(status: number) { this.status = status },
-        end(value?: unknown) { this.body = value },
-      }
+      const chunks: Buffer[] = []
+      const response = new Writable({
+        write(chunk, _encoding, callback) {
+          chunks.push(Buffer.from(chunk))
+          callback()
+        },
+      }) as Writable & { status: number }
+      response.status = 0
+      response.writeHead = (status: number) => { response.status = status; return response }
+      const finished = new Promise<void>((resolve) => response.once('finish', resolve))
       const pending = Promise.resolve(routes[1]!.handler(request as never, response as never))
       request.emit('data', Buffer.from(JSON.stringify({ sessionId, remotePath })))
       request.emit('end')
       await pending
-      return { status: response.status, body: response.body }
+      await finished
+      return { status: response.status, body: Buffer.concat(chunks) }
     }
 
     const hit = await serve('session-abc', '/remote/project')
