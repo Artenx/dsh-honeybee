@@ -124,6 +124,11 @@ function restoreWorkspaceFolder(row: HTMLElement): void {
   folder.style.removeProperty('display')
 }
 
+function badgeKeepsFolderHidden(badge: HTMLElement): boolean {
+  const type = badge.dataset.nodeType
+  return badge.dataset.state === 'bound' && (type === 'remote-ssh' || type === 'remote-docker')
+}
+
 function badgeSignature(state: WorkspaceNodeBadgeState): string {
   if (state.kind === 'unbound') return 'unbound'
   if (state.kind === 'missing-node') return JSON.stringify(['missing-node', state.nodeId, state.binding.mirrorPath, state.binding.remotePath])
@@ -282,6 +287,16 @@ export function installWorkspaceNodeBadges(ctx: ClientContext): () => void {
   const scan = (): void => {
     if (!loaded || !workspaces) return
     if (activeBadge && !activeBadge.isConnected) hideTooltip()
+    for (const folder of Array.from(document.querySelectorAll<HTMLElement>('[data-dshb-workspace-folder-hidden]'))) {
+      const row = folder.parentElement
+      if (row === null) {
+        folder.removeAttribute('data-dshb-workspace-folder-hidden')
+        folder.style.removeProperty('display')
+        continue
+      }
+      const badge = row.querySelector<HTMLElement>(`:scope > [${BADGE_ATTRIBUTE}]`)
+      if (!badge || !badgeKeepsFolderHidden(badge)) restoreWorkspaceFolder(row)
+    }
     const items = workspaces.list.getSnapshot().items
     const byId = new Map(items.map((workspace) => [workspace.workspaceId, workspace]))
     for (const row of Array.from(document.querySelectorAll<HTMLElement>('[data-row-key^="workspace:"]'))) {
@@ -290,7 +305,10 @@ export function installWorkspaceNodeBadges(ctx: ClientContext): () => void {
       const workspaceId = key.slice('workspace:'.length)
       if (!workspaceId) continue
       const workspace = byId.get(workspaceId)
-      if (!workspace) continue
+      if (!workspace) {
+        restoreWorkspaceFolder(row)
+        continue
+      }
       applyRowBadge(row, resolveWorkspaceNodeBadge(workspace, bindings, nodes))
     }
   }

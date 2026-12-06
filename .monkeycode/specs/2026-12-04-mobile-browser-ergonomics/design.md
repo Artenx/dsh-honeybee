@@ -38,6 +38,7 @@ flowchart TD
 - `upstreamHandlesDrawer()` 结合上游样式缓存与当前视口断点判断抽屉归属。
 - 框架标记、抽屉交互、首页 FAB 与切换按钮监听 `resize` 和断点变化，确保横竖屏切换后控件与布局同步。
 - `menu-anchor-fallback.ts` 在移动布局下强制使用 JavaScript 定位全部 portal 菜单，覆盖浏览器仅部分支持 CSS Anchor 的场景；锚点缓存同时校验 `anchor-name` 是否变化。观察器监听 `style`、菜单属性、`ResizeObserver`、过渡与动画结束事件，覆盖锚点晚写入、菜单尺寸变化和抽屉过渡。定位时同时清除 `position-area`、`position-try-fallbacks`、`align-self` 与 `justify-self`，避免旧锚点规则在部分浏览器继续生效。
+- 模型选择列表中的徽标/前缀使用 `min-width: max-content`，避免 flex 收缩把模型名前缀压成 0 宽；超出菜单宽度时从右侧裁剪。
 - `MOBILE_CSS` 增加以下规则：
   - 根节点允许横向与纵向平移，横向滚动容器使用 `overscroll-behavior-x: contain`。
   - 抽屉、头部、FAB、设置 sheet 与输入区按四边安全区留白。

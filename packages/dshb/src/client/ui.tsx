@@ -658,6 +658,23 @@ export function apply(ctx: ClientContext): void {
       text-overflow: clip !important;
       overflow: visible !important;
     }
+    /* 模型名前的徽标/前缀：flex 收缩会把前缀压成 0 宽。保持徽标可见并让
+       badgedName 至少按内容宽度渲染，超长时由菜单右侧裁剪而不是吞掉前缀。 */
+    [class*="_badgedName"] {
+      display: inline-flex !important;
+      min-width: max-content !important;
+      max-width: 100% !important;
+      white-space: nowrap !important;
+    }
+    [class*="_badgedNameText"] {
+      overflow: visible !important;
+      text-overflow: clip !important;
+    }
+    [class*="_badge"] {
+      flex: none !important;
+      visibility: visible !important;
+      opacity: 1 !important;
+    }
     /* 终端组件（dsh-web-frontend，CSS 模块前缀 1gdtu_）桌面端修复：上游 _command_ 默认
        overflow:hidden+text-overflow:ellipsis，LLM 调 bash 的长命令在桌面端被省略号
        截断、看不到完整内容（输出区 _output_ 本就可横向滚动，唯命令区不行）。宽屏与

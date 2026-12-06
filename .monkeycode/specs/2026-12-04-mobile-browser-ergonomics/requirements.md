@@ -60,6 +60,7 @@
 3. WHEN 视口宽度不超过 1023px, THE SYSTEM SHALL 使用 12–20px 的动态会话正文边距。
 4. WHEN 视口为高度不超过 500px 的横屏, THE SYSTEM SHALL 使用 8px 的对话框外边距并保留安全区。
 5. WHEN 视口宽度达到 1024px, THE SYSTEM SHALL 保持现有桌面布局与菜单定位行为。
+6. WHEN 模型选择列表显示带徽标或前缀的模型名, THE SYSTEM SHALL 保留前缀可见并从右侧裁剪超长内容。
 
 ### Requirement 5: 性能与清理
 

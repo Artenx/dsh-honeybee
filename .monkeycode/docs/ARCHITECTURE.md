@@ -44,7 +44,7 @@ packages/dshb/test/ # Vitest 测试
 
 ### Mobile Browser Ergonomics
 
-**职责**：为手机浏览器提供响应式抽屉、安全区、触控滚动、虚拟键盘、触控热区与紧凑布局。视口小于 768px 且上游样式可用时让位给 DSH 原生抽屉，768–1023px 触屏区间使用 DSHB 抽屉。
+**职责**：为手机浏览器提供响应式抽屉、安全区、触控滚动、虚拟键盘、触控热区与紧凑布局。视口小于 768px 且上游样式可用时让位给 DSH 原生抽屉，768–1023px 触屏区间使用 DSHB 抽屉。菜单与模型选择列表在移动端使用 JS 兜底定位，并保留模型名前缀/徽标可见。
 **位置**：`packages/dshb/src/client/mobile.tsx`、`packages/dshb/src/client/mobile-layout.ts`。
 **接入点**：客户端入口调用 `installMobile()`；断点纯函数由 Vitest 覆盖，构建产物由 packaging 测试守护。
 
