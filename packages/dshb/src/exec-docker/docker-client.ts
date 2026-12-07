@@ -176,11 +176,11 @@ export class DockerClient implements DockerBackend {
   }
 
   async execShell(command: string, cwd: string): Promise<ExecResult> {
-    return this.exec(['bash', '-c', command], cwd)
+    return this.exec(['sh', '-c', command], cwd)
   }
 
   async readFile(path: string): Promise<Buffer> {
-    const result = await this.exec(['bash', '-c', `base64 ${shellQuote(path)}`], '/')
+    const result = await this.exec(['sh', '-c', `base64 ${shellQuote(path)}`], '/')
     if (result.code !== 0) throw new Error(result.stderr || `failed to read file: ${path}`)
     return Buffer.from(result.stdout, 'base64')
   }
@@ -188,7 +188,7 @@ export class DockerClient implements DockerBackend {
   async readFileRange(path: string, offset: number, length: number): Promise<Buffer> {
     if (length === 0) return Buffer.alloc(0)
     const command = `set -o pipefail; dd if=${shellQuote(path)} iflag=skip_bytes,count_bytes skip=${offset} count=${length} status=none | base64`
-    const result = await this.exec(['bash', '-c', command], '/')
+    const result = await this.exec(['sh', '-c', command], '/')
     if (result.code !== 0) throw new Error(result.stderr || `failed to read file range: ${path}`)
     return Buffer.from(result.stdout, 'base64')
   }
@@ -200,13 +200,13 @@ export class DockerClient implements DockerBackend {
   }
 
   async listDir(path: string): Promise<Array<{ name: string; isDir: boolean; isFile: boolean; isSymlink: boolean; size: number; mtime: number }>> {
-    const result = await this.execShell(`ls -1pa --time-style=+%s ${shellQuote(path)} 2>/dev/null`, '/')
+    const result = await this.execShell(`ls -1pa ${shellQuote(path)} 2>/dev/null`, '/')
     return result.stdout
       .split('\n')
       .filter((line) => line.trim())
       .map((line) => {
         const name = line.replace(/[/@*]$/, '').trim()
-        if (!name) return null
+        if (!name || name === '.' || name === '..') return null
         const isDir = line.endsWith('/')
         const isSymlink = line.endsWith('@')
         return {

@@ -21,76 +21,82 @@ input,textarea,select,[contenteditable="true"]{font-size:16px!important}
 }
 </style>`
 
-export function loopbackCompatScript(): string {
-  return `<script>
-;(function () {
-  if (typeof Promise !== 'undefined' && typeof Promise.withResolvers !== 'function') {
-    Promise.withResolvers = function () {
-      var resolve, reject
-      var promise = new Promise(function (res, rej) { resolve = res; reject = rej })
-      return { promise: promise, resolve: resolve, reject: reject }
-    }
-  }
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID !== 'function' && typeof crypto.getRandomValues === 'function') {
-    crypto.randomUUID = function () {
-      var b = crypto.getRandomValues(new Uint8Array(16))
-      b[6] = (b[6] & 0x0f) | 0x40
-      b[8] = (b[8] & 0x3f) | 0x80
-      var h = ''
-      for (var i = 0; i < 16; i++) {
-        if (i === 4 || i === 6 || i === 8 || i === 10) h += '-'
-        var hex = b[i].toString(16)
-        if (hex.length < 2) hex = '0' + hex
-        h += hex
-      }
-      return h
-    }
-  }
-  function installIsLoopbackOverride() {
-    var loader = window.__ModuleLoader__
-    if (!loader || loader.__dshbIsLoopbackHooked) return false
-    if (loader.mode !== 'live') return false
-    loader.__dshbIsLoopbackHooked = true
-    var origLoad = loader.load.bind(loader)
-    loader.load = function (handoff) {
-      var factory = handoff && handoff.factory
-      if (typeof factory === 'function') {
-        handoff.factory = function (require) {
-          var exports = factory(require)
-          var apply = exports && exports.apply
-          if (typeof apply === 'function') {
-            exports.apply = function (ctx) {
-              var result = apply(ctx)
-              try {
-                var connection = ctx && ctx.get && ctx.get('connection')
-                if (connection) {
-                  Object.defineProperty(connection, 'isLoopback', { configurable: true, get: function () { return true } })
-                }
-              } catch (e) {}
-              return result
-            }
-          }
-          return exports
-        }
-      }
-      return origLoad(handoff)
-    }
-    return true
-  }
-  function tryInstall() { if (!installIsLoopbackOverride()) setTimeout(tryInstall, 0) }
-  tryInstall()
-})()
-;(async function () {
-  try {
-    var res = await fetch('/api/auth/status')
-    var data = await res.json()
-    if (window.location.pathname !== '/login' && !data.authenticated) {
-      window.location.replace('/login')
-      return
-    }
-  } catch (e) {}
-})()
+const COMPAT_POLYFILLS = `<script>
+ ;(function () {
+   if (typeof Promise !== 'undefined' && typeof Promise.withResolvers !== 'function') {
+     Promise.withResolvers = function () {
+       var resolve, reject
+       var promise = new Promise(function (res, re) { resolve = res; reject = re })
+       return { promise: promise, resolve: resolve, reject: reject }
+     }
+   }
+   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID !== 'function' && typeof crypto.getRandomValues === 'function') {
+     crypto.randomUUID = function () {
+       var bytes = new Uint8Array(16)
+       crypto.getRandomValues(bytes)
+       bytes[6] = (bytes[6] & 0x0f) | 0x40
+       bytes[8] = (bytes[8] & 0x3f) | 0x80
+       var hex = Array.from(bytes, function (byte) { return byte.toString(16).padStart(2, '0') }).join('')
+       return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20)
+     }
+   }
+ })()
 </script>`
+
+const LOOPBACK_AUTH_SCRIPT = `<script>
+ ;(function () {
+   function installIsLoopbackOverride() {
+     var loader = window.__ModuleLoader__
+     if (!loader || loader.__dshbIsLoopbackHooked) return false
+     if (loader.mode !== 'live') return false
+     loader.__dshbIsLoopbackHooked = true
+     var origLoad = loader.load.bind(loader)
+     loader.load = function (handoff) {
+       var factory = handoff && handoff.factory
+       if (typeof factory === 'function') {
+         handoff.factory = function (require) {
+           var exports = factory(require)
+           var apply = exports && exports.apply
+           if (typeof apply === 'function') {
+             exports.apply = function (ctx) {
+               var result = apply(ctx)
+               try {
+                 var connection = ctx && ctx.get && ctx.get('connection')
+                 if (connection) {
+                   Object.defineProperty(connection, 'isLoopback', { configurable: true, get: function () { return true } })
+                 }
+               } catch (e) {}
+               return result
+             }
+           }
+           return exports
+         }
+       }
+       return origLoad(handoff)
+     }
+     return true
+   }
+   function tryInstall() { if (!installIsLoopbackOverride()) setTimeout(tryInstall, 0) }
+   tryInstall()
+ })()
+ ;(async function () {
+   try {
+     var res = await fetch('/api/auth/status')
+     var data = await res.json()
+     if (window.location.pathname !== '/login' && !data.authenticated) {
+       window.location.replace('/login')
+       return
+     }
+   } catch (e) {}
+ })()
+</script>`
+
+export function loopbackCompatScript(): string {
+  return `${COMPAT_POLYFILLS}${LOOPBACK_AUTH_SCRIPT}`
+}
+
+export function installUpstreamCompat(html: string): string {
+  return html.replace('</head>', `${MOBILE_CSS}${COMPAT_POLYFILLS}<script>window.__DSHB_AUTH_MODE__='upstream'</script></head>`)
 }
 
 export function installLoopbackCompat(html: string): string {

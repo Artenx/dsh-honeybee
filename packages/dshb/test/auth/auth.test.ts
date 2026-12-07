@@ -6,7 +6,7 @@ import { isLoopbackAddress, isLoopbackHost, isLoopbackRequest } from '../../src/
 import { CredentialStore, sanitizeUsername } from '../../src/auth/credentials.js'
 import { issueSession, verifySession, readCookie, SESSION_COOKIE } from '../../src/auth/session.js'
 import { LoginRateLimiter } from '../../src/auth/ratelimit.js'
-import { installLoopbackCompat } from '../../src/auth/loopback-compat.js'
+import { installLoopbackCompat, installUpstreamCompat } from '../../src/auth/loopback-compat.js'
 import { rewriteToLoopback } from '../../src/auth/gate.js'
 
 const TMP_HOME = '/tmp/dshb-test-auth'
@@ -130,6 +130,15 @@ describe('移动端页面兼容', () => {
   it('注入 Promise.withResolvers polyfill 供旧 WebKit 使用', () => {
     const html = installLoopbackCompat('<html><head></head><body></body></html>')
     expect(html).toContain('Promise.withResolvers = function')
+  })
+
+  it('上游认证模式保留移动端兼容并跳过插件认证脚本', () => {
+    const html = installUpstreamCompat('<html><head></head><body></body></html>')
+    expect(html).toContain("window.__DSHB_AUTH_MODE__='upstream'")
+    expect(html).toContain('input,textarea,select,[contenteditable="true"]{font-size:16px!important')
+    expect(html).toContain('Promise.withResolvers = function')
+    expect(html).not.toContain('/api/auth/status')
+    expect(html).not.toContain('__dshbIsLoopbackHooked')
   })
 
   it('dshb-debug 屏幕错误面板已移除（0.1.51）', () => {

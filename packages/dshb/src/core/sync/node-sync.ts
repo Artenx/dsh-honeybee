@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { compareSyncRevision, HybridLogicalClock } from './revision.js'
 import { isNonNegativeSafeInteger, isRecord, syncRecordKey, type SyncImportMethod, type SyncRecordMetadata, type SyncState } from './model.js'
 import { NodeRegistry, type NodeCreateInput, type NodeDocker, type NodeProfile, type NodeSecrets, type NodeSsh } from '../node-registry.js'
+import { legacyNodeFields, normalizeNodeProfile } from '../node-model.js'
 import type { WorkspaceBindingsStore } from '../workspace-bindings.js'
 import type { SyncStateStore } from './stores.js'
 
@@ -78,26 +79,32 @@ function tombstoneDigest(metadata: Pick<SyncRecordMetadata, 'originInstanceId' |
   return `sha256:${createHash('sha256').update(canonicalJson({ kind: 'node', origin, deleted: true })).digest('hex')}`
 }
 
-function syncable(node: NodeProfile): node is NodeProfile & { type: 'remote-ssh' | 'remote-docker'; ssh: NodeSsh } {
-  return (node.type === 'remote-ssh' || node.type === 'remote-docker') && Boolean(node.ssh)
+function syncable(node: NodeProfile): boolean {
+  return normalizeNodeProfile(node).connection.kind === 'ssh'
 }
 
 function sanitizedProfile(node: NodeProfile): SyncNodeProfile {
-  if (!syncable(node)) throw new Error('node is outside the sync scope')
+  const model = normalizeNodeProfile(node)
+  if (model.connection.kind !== 'ssh') throw new Error('node is outside the sync scope')
+  const legacy = legacyNodeFields(model)
+  if (!legacy.ssh || (legacy.type !== 'remote-ssh' && legacy.type !== 'remote-docker')) {
+    throw new Error('node is missing ssh configuration')
+  }
+  const ssh = legacy.ssh
   return {
-    name: node.name,
-    type: node.type,
+    name: model.name,
+    type: legacy.type,
     ssh: {
-      host: node.ssh.host,
-      port: node.ssh.port,
-      username: node.ssh.username,
-      auth: { kind: node.ssh.auth.kind },
-      ...(node.ssh.jump ? {
-        jump: node.ssh.jump.map(({ host, port, username }) => ({ host, ...(port ? { port } : {}), ...(username ? { username } : {}) })),
+      host: ssh.host,
+      port: ssh.port,
+      username: ssh.username,
+      auth: { kind: ssh.auth.kind },
+      ...(ssh.jump ? {
+        jump: ssh.jump.map(({ host, port, username }) => ({ host, ...(port ? { port } : {}), ...(username ? { username } : {}) })),
       } : {}),
-      ...(node.ssh.hostKeyFingerprint ? { hostKeyFingerprint: node.ssh.hostKeyFingerprint } : {}),
+      ...(ssh.hostKeyFingerprint ? { hostKeyFingerprint: ssh.hostKeyFingerprint } : {}),
     },
-    ...(node.docker ? { docker: { ...node.docker, ...(node.docker.resources ? { resources: { ...node.docker.resources } } : {}) } } : {}),
+    ...(legacy.docker ? { docker: { ...legacy.docker, ...(legacy.docker.resources ? { resources: { ...legacy.docker.resources } } : {}) } } : {}),
   }
 }
 
@@ -172,9 +179,12 @@ function parseSsh(value: unknown): NodeSsh {
 
 function parseDocker(value: unknown): NodeDocker {
   if (!isRecord(value)) throw new Error('invalid node sync Docker configuration')
-  const allowed = new Set(['mode', 'containerId', 'image', 'resources'])
+  const allowed = new Set(['mode', 'containerId', 'image', 'resources', 'restart'])
   if (Object.keys(value).some((key) => !allowed.has(key))) throw new Error('unsupported node sync Docker field')
   if (value.mode !== 'existing' && value.mode !== 'managed') throw new Error('invalid node sync Docker mode')
+  if (value.restart !== undefined && value.restart !== 'no' && value.restart !== 'always' && value.restart !== 'unless-stopped' && value.restart !== 'on-failure') {
+    throw new Error('invalid node sync Docker restart policy')
+  }
   const containerId = value.containerId === undefined ? undefined : text(value.containerId, 'Docker container ID', 256)
   const image = value.image === undefined ? undefined : text(value.image, 'Docker image', 512)
   let resources: NodeDocker['resources']
@@ -200,13 +210,52 @@ function parseDocker(value: unknown): NodeDocker {
     ...(containerId === undefined ? {} : { containerId }),
     ...(image === undefined ? {} : { image }),
     ...(resources ? { resources } : {}),
+    ...(value.restart === undefined ? {} : { restart: value.restart }),
   }
 }
 
 function parseProfile(value: unknown): SyncNodeProfile {
   if (!isRecord(value)) throw new Error('invalid node sync profile')
-  if (Object.keys(value).some((key) => !['name', 'type', 'ssh', 'docker'].includes(key))) {
+  if (Object.keys(value).some((key) => !['name', 'type', 'ssh', 'docker', 'connection', 'runtime'].includes(key))) {
     throw new Error('unsupported node sync profile field')
+  }
+  const name = text(value.name, 'name', 64)
+  const hasTwoAxis = value.connection !== undefined || value.runtime !== undefined
+  const hasLegacy = value.type !== undefined || value.ssh !== undefined || value.docker !== undefined
+  if (hasTwoAxis && hasLegacy) throw new Error('node sync profile cannot mix connection/runtime with type/ssh/docker')
+  if (hasTwoAxis) {
+    if (value.connection === undefined || value.runtime === undefined) {
+      throw new Error('node sync profile requires connection and runtime')
+    }
+    const model = normalizeNodeProfile({
+      id: 'sync',
+      name,
+      connection: value.connection,
+      runtime: value.runtime,
+      createdAt: 'sync',
+      updatedAt: 'sync',
+    })
+    if (model.connection.kind !== 'ssh') throw new Error('local nodes cannot be imported')
+    const legacy = legacyNodeFields(model)
+    if (!legacy.ssh || (legacy.type !== 'remote-ssh' && legacy.type !== 'remote-docker')) {
+      throw new Error('invalid node sync profile')
+    }
+    const ssh = legacy.ssh
+    return {
+      name,
+      type: legacy.type,
+      ssh: {
+        host: ssh.host,
+        port: ssh.port,
+        username: ssh.username,
+        auth: { kind: ssh.auth.kind },
+        ...(ssh.jump ? {
+          jump: ssh.jump.map(({ host, port, username }) => ({ host, ...(port ? { port } : {}), ...(username ? { username } : {}) })),
+        } : {}),
+        ...(ssh.hostKeyFingerprint ? { hostKeyFingerprint: ssh.hostKeyFingerprint } : {}),
+      },
+      ...(legacy.docker === undefined ? {} : { docker: legacy.docker }),
+    }
   }
   if (value.type !== 'remote-ssh' && value.type !== 'remote-docker') {
     throw new Error('local nodes cannot be imported')
@@ -215,7 +264,7 @@ function parseProfile(value: unknown): SyncNodeProfile {
   if (value.type === 'remote-ssh' && value.docker !== undefined) throw new Error('SSH node contains Docker configuration')
   if (value.type === 'remote-docker' && value.docker === undefined) throw new Error('remote Docker node requires Docker configuration')
   return {
-    name: text(value.name, 'name', 64),
+    name,
     type: value.type,
     ssh,
     ...(value.docker === undefined ? {} : { docker: parseDocker(value.docker) }),

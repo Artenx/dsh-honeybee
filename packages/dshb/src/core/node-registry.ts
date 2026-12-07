@@ -3,6 +3,16 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'n
 import { homedir } from 'node:os'
 import { credentialKey, type CredentialKey } from '@deepseek-ai/dsh-credentials'
 import type { Context } from '@deepseek-ai/cordis'
+import {
+  fromLegacyNode,
+  isRemoteNode,
+  legacyNodeFields,
+  normalizeNodeProfile,
+  nodeTypeOf,
+  type NodeConnection,
+  type NodeRuntime,
+  type NodeTwoAxisProfile,
+} from './node-model.js'
 
 export type NodeType = 'local-host' | 'local-docker' | 'remote-ssh' | 'remote-docker'
 
@@ -32,6 +42,7 @@ export interface NodeDocker {
   containerId?: string
   image?: string
   resources?: { cpus?: number; memoryMB?: number }
+  restart?: 'no' | 'always' | 'unless-stopped' | 'on-failure'
 }
 
 export interface NodeProfile {
@@ -65,7 +76,9 @@ export interface NodeTestReport {
 
 export interface NodeCreateInput {
   name: string
-  type: NodeType
+  type?: NodeType
+  connection?: NodeConnection
+  runtime?: NodeRuntime
   ssh?: Omit<NodeSsh, 'hostKeyFingerprint'> & { hostKeyFingerprint?: string }
   docker?: NodeDocker
   secrets?: NodeSecrets
@@ -73,6 +86,8 @@ export interface NodeCreateInput {
 
 export interface NodeUpdateInput {
   name?: string
+  connection?: NodeConnection
+  runtime?: NodeRuntime
   ssh?: Partial<Omit<NodeSsh, 'hostKeyFingerprint'>>
   docker?: Partial<NodeDocker>
   secrets?: NodeSecrets
@@ -113,7 +128,7 @@ function join(...parts: string[]): string {
 const LOCAL_NODE_ID = 'local'
 
 export class NodeRegistry {
-  private profiles: NodeProfile[] = []
+  private profiles: NodeTwoAxisProfile[] = []
   private loaded = false
   private readonly statuses = new Map<string, NodeStatus>()
 
@@ -129,20 +144,30 @@ export class NodeRegistry {
 
   private load(): void {
     if (this.loaded) return
-    this.loaded = true
+    let parsed: unknown
     try {
-      this.profiles = JSON.parse(readFileSync(this.file(), 'utf8')) as NodeProfile[]
+      parsed = JSON.parse(readFileSync(this.file(), 'utf8'))
     } catch {
       this.profiles = []
+      this.loaded = true
+      this.ensureLocalHost()
+      return
     }
+    if (!Array.isArray(parsed)) throw new Error('nodes.json must contain an array')
+    this.profiles = parsed.map(normalizeNodeProfile)
+    this.loaded = true
     this.ensureLocalHost()
   }
 
   private ensureLocalHost(): void {
-    const existing = this.profiles.find((p) => p.type === 'local-host')
+    const existing = this.profiles.find((p) => p.id === LOCAL_NODE_ID)
     if (existing) {
-      if (existing.name !== '默认环境') {
+      const isLocalHost = nodeTypeOf(existing.connection, existing.runtime) === 'local-host'
+      const changed = existing.name !== '默认环境' || !isLocalHost
+      if (changed) {
         existing.name = '默认环境'
+        existing.connection = { kind: 'local' }
+        existing.runtime = { kind: 'host' }
         existing.updatedAt = new Date().toISOString()
         this.save()
       }
@@ -152,11 +177,50 @@ export class NodeRegistry {
     this.profiles.unshift({
       id: LOCAL_NODE_ID,
       name: '默认环境',
-      type: 'local-host',
+      connection: { kind: 'local' },
+      runtime: { kind: 'host' },
       createdAt: now,
       updatedAt: now,
     })
     this.save()
+  }
+
+  private toLegacyView(profile: NodeTwoAxisProfile): NodeProfile {
+    return {
+      id: profile.id,
+      name: profile.name,
+      ...legacyNodeFields(profile),
+      createdAt: profile.createdAt,
+      updatedAt: profile.updatedAt,
+    }
+  }
+
+  private fromInput(input: NodeCreateInput, id: string, name: string, createdAt: string, updatedAt: string): NodeTwoAxisProfile {
+    const hasTwoAxis = input.connection !== undefined || input.runtime !== undefined
+    const hasLegacy = input.type !== undefined || input.ssh !== undefined || input.docker !== undefined
+    if (hasTwoAxis && hasLegacy) throw new Error('node input cannot mix connection/runtime with type/ssh/docker')
+    if (hasTwoAxis) {
+      if (input.connection === undefined || input.runtime === undefined) {
+        throw new Error('node input requires connection and runtime')
+      }
+      return normalizeNodeProfile({
+        id,
+        name,
+        connection: input.connection,
+        runtime: input.runtime,
+        createdAt,
+        updatedAt,
+      })
+    }
+    return normalizeNodeProfile({
+      id,
+      name,
+      type: input.type,
+      ssh: input.ssh as NodeSsh | undefined,
+      docker: input.docker,
+      createdAt,
+      updatedAt,
+    })
   }
 
   private save(): void {
@@ -171,13 +235,24 @@ export class NodeRegistry {
 
   list(): NodeProfile[] {
     this.load()
-    return this.profiles.map((p) => ({ ...p }))
+    return this.profiles.map((p) => this.toLegacyView(p))
+  }
+
+  listModels(): NodeTwoAxisProfile[] {
+    this.load()
+    return this.profiles.map((p) => structuredClone(p))
   }
 
   get(id: string): NodeProfile | undefined {
     this.load()
     const found = this.profiles.find((p) => p.id === id)
-    return found ? { ...found } : undefined
+    return found ? this.toLegacyView(found) : undefined
+  }
+
+  getModel(id: string): NodeTwoAxisProfile | undefined {
+    this.load()
+    const found = this.profiles.find((p) => p.id === id)
+    return found ? structuredClone(found) : undefined
   }
 
   async hasSecret(id: string): Promise<{ hasPassword: boolean; hasKey: boolean; hasPassphrase: boolean }> {
@@ -204,7 +279,7 @@ export class NodeRegistry {
   }
 
   async createImported(input: NodeCreateInput, preferredId?: string): Promise<NodeProfile> {
-    if (input.type === 'local-host' || input.type === 'local-docker') {
+    if (input.type === 'local-host' || input.type === 'local-docker' || input.connection?.kind === 'local') {
       throw new Error('sync imports only support remote nodes')
     }
     return this.createProfile(input, true, preferredId)
@@ -220,47 +295,31 @@ export class NodeRegistry {
     if (!isLowerHyphenatedId(id)) throw new Error('internal: invalid generated id')
     if (this.profiles.some((profile) => profile.id === id)) throw new Error(`node ${id} already exists`)
     const now = new Date().toISOString()
-    const profile: NodeProfile = {
-      id,
-      name,
-      type: input.type,
-      ssh: input.ssh as NodeSsh | undefined,
-      docker: input.docker,
-      createdAt: now,
-      updatedAt: now,
-    }
+    const profile = this.fromInput(input, id, name, now, now)
     if (input.secrets && (input.secrets.password || input.secrets.privateKey || input.secrets.passphrase)) {
       await this.writeSecrets(id, input.secrets)
     }
     this.profiles.push(profile)
     this.save()
-    return { ...profile }
+    return this.toLegacyView(profile)
   }
 
   async updateImported(id: string, input: NodeCreateInput): Promise<NodeProfile> {
-    if (id === LOCAL_NODE_ID || input.type === 'local-host' || input.type === 'local-docker') {
+    if (id === LOCAL_NODE_ID || input.type === 'local-host' || input.type === 'local-docker' || input.connection?.kind === 'local') {
       throw new Error('sync imports only support remote nodes')
     }
     this.load()
     const idx = this.profiles.findIndex((profile) => profile.id === id)
     if (idx < 0) throw new Error(`node ${id} not found`)
     const current = this.profiles[idx]
-    const next: NodeProfile = {
-      id,
-      name: slugifyName(input.name),
-      type: input.type,
-      ssh: input.ssh as NodeSsh | undefined,
-      docker: input.docker,
-      createdAt: current.createdAt,
-      updatedAt: new Date().toISOString(),
-    }
+    const next = this.fromInput(input, id, slugifyName(input.name), current.createdAt, new Date().toISOString())
     if (input.secrets && (input.secrets.password || input.secrets.privateKey || input.secrets.passphrase)) {
       await this.writeSecrets(id, input.secrets)
     }
     this.profiles[idx] = next
     this.statuses.delete(id)
     this.save()
-    return { ...next }
+    return this.toLegacyView(next)
   }
 
   async update(id: string, input: NodeUpdateInput): Promise<NodeProfile> {
@@ -268,16 +327,47 @@ export class NodeRegistry {
     const idx = this.profiles.findIndex((p) => p.id === id)
     if (idx < 0) throw new Error(`node ${id} not found`)
     const current = this.profiles[idx]
-    const next: NodeProfile = { ...current, updatedAt: new Date().toISOString() }
-    if (input.name !== undefined) next.name = slugifyName(input.name)
-    if (input.ssh) next.ssh = { ...current.ssh, ...input.ssh } as NodeSsh
-    if (input.docker) next.docker = { ...current.docker, ...input.docker } as NodeDocker
+    const name = input.name !== undefined ? slugifyName(input.name) : current.name
+    const updatedAt = new Date().toISOString()
+    const hasTwoAxis = input.connection !== undefined || input.runtime !== undefined
+    if (hasTwoAxis && (input.ssh !== undefined || input.docker !== undefined)) {
+      throw new Error('node update cannot mix connection/runtime with ssh/docker')
+    }
+    if (id === LOCAL_NODE_ID && hasTwoAxis) {
+      const connection = input.connection ?? current.connection
+      const runtime = input.runtime ?? current.runtime
+      if (connection.kind !== 'local' || runtime.kind !== 'host') {
+        throw new Error('默认环境节点不可修改连接方式或运行环境')
+      }
+    }
+    let next: NodeTwoAxisProfile
+    if (hasTwoAxis) {
+      next = normalizeNodeProfile({
+        id,
+        name,
+        connection: input.connection ?? current.connection,
+        runtime: input.runtime ?? current.runtime,
+        createdAt: current.createdAt,
+        updatedAt,
+      })
+    } else {
+      const view = this.toLegacyView(current)
+      next = fromLegacyNode({
+        id,
+        name,
+        type: view.type,
+        ssh: input.ssh ? { ...view.ssh, ...input.ssh } as NodeSsh : view.ssh,
+        docker: input.docker ? { ...view.docker, ...input.docker } as NodeDocker : view.docker,
+        createdAt: current.createdAt,
+        updatedAt,
+      })
+    }
     this.profiles[idx] = next
     if (input.secrets && (input.secrets.password || input.secrets.privateKey || input.secrets.passphrase)) {
       await this.writeSecrets(id, input.secrets)
     }
     this.save()
-    return { ...next }
+    return this.toLegacyView(next)
   }
 
   async remove(id: string): Promise<void> {

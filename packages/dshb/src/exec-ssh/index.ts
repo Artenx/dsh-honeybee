@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { sharedWorldResolver } from '../router/resolve.js'
+import { normalizeNodeProfile } from '../core/node-model.js'
 import { SshConnectionPool } from './connection-pool.js'
 import { SshWorldRegistry } from './world.js'
 
@@ -20,7 +21,7 @@ export function apply(ctx: Context): void {
   sharedWorldResolver().setRegistry({
     get: (nodeId: string) => {
       const node = nodeRegistry?.get(nodeId)
-      if (node && (node.type === 'remote-docker' || node.type === 'local-docker')) return undefined
+      if (node && normalizeNodeProfile(node).runtime.kind === 'docker') return undefined
       return worlds.get(nodeId)
     },
   })

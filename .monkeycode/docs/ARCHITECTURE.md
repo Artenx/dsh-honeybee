@@ -36,10 +36,16 @@ packages/dshb/test/ # Vitest 测试
 **职责**：节点档案、凭据引用、工作区绑定、健康状态与管理 API。
 **位置**：`packages/dshb/src/core/`
 
+### Node Connection + Runtime Model
+
+**职责**：用 `connection`（local/ssh）与 `runtime`（host/docker）两轴描述工作节点，并派生旧四类型供兼容 API/peer 使用。
+**位置**：`packages/dshb/src/core/node-model.ts`、`packages/dshb/src/core/node-registry.ts`。
+**接入点**：旧 `type/ssh/docker` 档案通过 `normalizeNodeProfile()` 归一化；`nodes.json` 新写入只落 `connection/runtime`，`list/get` 继续返回派生旧字段。节点 API 同时接受旧请求与新两轴请求，响应同时提供两轴与派生旧字段。执行路由、Docker runner/world、删除清理、同步资格和徽标显示均已改为读取两轴；同步 manifest 输出兼容期旧字段，输入同时接受旧字段与两轴字段。
+
 ### Auth WebServer Guard
 
-**职责**：为 DSH Web 路由与 SPA fallback 增加登录门，并在 loopback/relay 请求时改写为本地访问。
-**位置**：`packages/dshb/src/auth/decorate-webserver.ts`、`packages/dshb/src/auth/index.ts`。
+**职责**：旧版 DSH 使用 DSHB 登录门保护 Web 路由与 SPA fallback，并在 loopback/relay 请求时改写为本地访问；检测到上游 `connection.authentication` 时停用插件登录、会话门与认证中和逻辑，仅保留移动端样式、polyfill 和启动兼容补丁。
+**位置**：`packages/dshb/src/auth/decorate-webserver.ts`、`packages/dshb/src/auth/index.ts`、`packages/dshb/src/auth/loopback-compat.ts`。
 **HMR 约束**：清理装饰器时只在 `webServer` 方法或 fallback 仍是 DSHB 自己的包装器时才恢复原值，避免上游插件热重载已注册的新 SPA fallback 被旧处理器覆盖导致根路由 404。
 
 ### Sidebar Workspace Node Badge
@@ -58,6 +64,7 @@ packages/dshb/test/ # Vitest 测试
 
 **职责**：根据工作区镜像根将文件、shell、subprocess 和终端操作路由到相应节点。
 **位置**：`packages/dshb/src/router/`、`packages/dshb/src/exec-ssh/`、`packages/dshb/src/exec-docker/`
+**Docker 容器生命周期**：remote-docker 通过 SSH 在远端宿主机执行 Docker CLI；provision 使用固定名 `dshb-<nodeId>`，同名冲突先清理残留再重试，删除节点同时按 containerId 与固定名兜底清理。
 
 ### Sync Foundation
 

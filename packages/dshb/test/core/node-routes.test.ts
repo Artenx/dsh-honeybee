@@ -32,6 +32,7 @@ describe('node routes', () => {
     }
     const registry = {
       get: vi.fn(() => node),
+      getModel: vi.fn(() => undefined),
       update: vi.fn(async () => node),
       hasSecret: vi.fn(async () => ({ hasPassword: true, hasKey: false, hasPassphrase: false })),
     }
@@ -63,5 +64,59 @@ describe('node routes', () => {
     expect(registry.update).toHaveBeenCalledWith(node.id, expect.objectContaining({ ssh: { host: node.ssh.host } }))
     expect(sshRemove).toHaveBeenCalledWith(node.id)
     expect(dockerRemove).toHaveBeenCalledWith(node.id)
+  })
+
+  it('accepts two-axis input and returns both models', async () => {
+    const legacyNode = {
+      id: 'n1234567890ac',
+      name: 'build',
+      type: 'remote-docker',
+      ssh: { host: '10.0.0.8', port: 22, username: 'root', auth: { kind: 'agent' } },
+      docker: { mode: 'managed', image: 'node:24' },
+      createdAt: '2026-12-04T00:00:00.000Z',
+      updatedAt: '2026-12-04T00:00:00.000Z',
+    }
+    const model = {
+      id: legacyNode.id,
+      name: legacyNode.name,
+      connection: { kind: 'ssh', ...legacyNode.ssh },
+      runtime: { kind: 'docker', ...legacyNode.docker },
+      createdAt: legacyNode.createdAt,
+      updatedAt: legacyNode.updatedAt,
+    }
+    const registry = {
+      create: vi.fn(async () => legacyNode),
+      getModel: vi.fn(() => model),
+      hasSecret: vi.fn(async () => ({ hasPassword: false, hasKey: false, hasPassphrase: false })),
+    }
+    const bindings = { list: vi.fn(() => []) }
+    const routes: Array<{ handler: (req: never, res: never) => unknown }> = []
+    const ctx = {
+      webServer: {
+        register(route: { handler: (req: never, res: never) => unknown }) {
+          routes.push(route)
+          return () => {}
+        },
+      },
+      effect(register: () => () => void) { register() },
+      get() { return undefined },
+    }
+
+    await registerNodeRoutes(ctx as never, registry as never, bindings as never)
+    const response = await requestRoute(routes[0], 'POST', '/api/dshb/nodes', {
+      name: 'build',
+      connection: { kind: 'ssh', ...legacyNode.ssh },
+      runtime: { kind: 'docker', ...legacyNode.docker },
+    })
+
+    expect(response.status).toBe(201)
+    expect(registry.create).toHaveBeenCalledWith(expect.objectContaining({
+      connection: expect.objectContaining({ kind: 'ssh' }),
+      runtime: expect.objectContaining({ kind: 'docker' }),
+    }))
+    const body = response.body.node as Record<string, unknown>
+    expect(body.type).toBe('remote-docker')
+    expect(body.connection).toMatchObject({ kind: 'ssh' })
+    expect(body.runtime).toMatchObject({ kind: 'docker' })
   })
 })

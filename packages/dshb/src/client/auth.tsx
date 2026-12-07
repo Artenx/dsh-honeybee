@@ -240,6 +240,8 @@ export function AuthSection(_props: PropsRuntime<'settings.section'>): ReactElem
 }
 
 export function apply(ctx: ClientContext): void {
+  const authMode = (globalThis as unknown as { __DSHB_AUTH_MODE__?: string }).__DSHB_AUTH_MODE__
+  if (authMode === 'upstream') return
   const connection = ctx.get('connection') as { isLoopback?: boolean } | undefined
   if (connection !== undefined) {
     Object.defineProperty(connection, 'isLoopback', { configurable: true, get: () => true })

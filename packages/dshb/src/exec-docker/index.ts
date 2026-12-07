@@ -8,13 +8,15 @@ import { registerDockerRoutes } from './docker-routes.js'
 import { listContainers, provisionContainer } from './provision.js'
 import { resolveHostRunner, type DockerNodeLike } from './host-runner.js'
 import { sharedWorldResolver } from '../router/resolve.js'
+import { normalizeNodeProfile } from '../core/node-model.js'
 
 interface NodeRegistryLike {
-  get(id: string): { id: string; type: string; ssh?: { host: string; port: number; username: string }; docker?: { containerId?: string; image?: string; mode?: 'existing' | 'managed'; resources?: { cpus?: number; memoryMB?: number } } } | undefined
+  get(id: string): { id: string; type?: string; connection?: unknown; runtime?: unknown; ssh?: { host: string; port: number; username: string }; docker?: { containerId?: string; image?: string; mode?: 'existing' | 'managed'; resources?: { cpus?: number; memoryMB?: number } } } | undefined
 }
 
 interface SshExecutorLike {
   exec(argv: string[], cwd: string, env?: Record<string, string>, stdinData?: Buffer): Promise<{ code: number; stdout: string; stderr: string }>
+  pty(argv: string[], cwd: string, env: Record<string, string>, cols: number, rows: number, terminalType?: string): Promise<{ channel: NodeJS.ReadWriteStream; resize: (cols: number, rows: number) => void; kill: () => void }>
 }
 
 export const name = 'dshb-exec-docker'
@@ -40,19 +42,18 @@ export function apply(ctx: Context): void {
       const nodeRegistry = ctx.get('nodeRegistry') as NodeRegistryLike | undefined
       const node = nodeRegistry?.get(nodeId)
       if (!node) return undefined
-      if (node.type === 'local-docker' && node.docker?.containerId) {
-        return worlds.ensure(nodeId, new DockerClient(node.docker.containerId))
+      const model = normalizeNodeProfile(node)
+      if (model.runtime.kind !== 'docker' || !model.runtime.containerId) return undefined
+      if (model.connection.kind === 'local') {
+        return worlds.ensure(nodeId, new DockerClient(model.runtime.containerId))
       }
-      if (node.type === 'remote-docker' && node.docker?.containerId && node.ssh) {
-        const sshPool = ctx.get('dshbSshPool') as { acquire(target: unknown, secrets: unknown): { getClient(): Promise<unknown> } } | undefined
-        if (!sshPool) return undefined
-        const sshWorlds = ctx.get('dshbSshWorlds') as { ensure(nodeId: string): Promise<{ executor: SshExecutorLike } | undefined> } | undefined
-        if (!sshWorlds) return undefined
-        const sshWorld = await sshWorlds.ensure(nodeId)
-        if (!sshWorld) return undefined
-        return worlds.ensure(nodeId, new RemoteDockerCli(sshWorld.executor, node.docker.containerId))
-      }
-      return undefined
+      const sshPool = ctx.get('dshbSshPool') as { acquire(target: unknown, secrets: unknown): { getClient(): Promise<unknown> } } | undefined
+      if (!sshPool) return undefined
+      const sshWorlds = ctx.get('dshbSshWorlds') as { ensure(nodeId: string): Promise<{ executor: SshExecutorLike } | undefined> } | undefined
+      if (!sshWorlds) return undefined
+      const sshWorld = await sshWorlds.ensure(nodeId)
+      if (!sshWorld) return undefined
+      return worlds.ensure(nodeId, new RemoteDockerCli(sshWorld.executor, model.runtime.containerId))
     },
   })
   ctx.provide('dshbDockerProvisioner', {
@@ -60,8 +61,9 @@ export function apply(ctx: Context): void {
       const nodeRegistry = ctx.get('nodeRegistry') as NodeRegistryLike | undefined
       const node = nodeRegistry?.get(nodeId)
       if (!node) throw new Error(`node ${nodeId} not found`)
-      if (node.type !== 'local-docker' && node.type !== 'remote-docker') throw new Error('节点不是 Docker 类型')
-      const image = node.docker?.image
+      const model = normalizeNodeProfile(node)
+      if (model.runtime.kind !== 'docker') throw new Error('节点不是 Docker 类型')
+      const image = model.runtime.image
       if (!image) throw new Error('节点未配置镜像')
       const runner = await resolveHostRunner(ctx, node)
       if (!runner) throw new Error('节点执行通道未就绪')
@@ -70,12 +72,15 @@ export function apply(ctx: Context): void {
       try {
         const result = await provisionContainer(runner, {
           image,
-          cpus: node.docker?.resources?.cpus,
-          memoryMB: node.docker?.resources?.memoryMB,
+          cpus: model.runtime.resources?.cpus,
+          memoryMB: model.runtime.resources?.memoryMB,
+          restart: model.runtime.restart,
           name,
         })
-        const registry = ctx.get('nodeRegistry') as { update(id: string, input: { docker: Record<string, unknown> }): Promise<unknown> } | undefined
-        await registry?.update(nodeId, { docker: { ...node.docker, containerId: result.containerId, mode: 'managed' } })
+        const registry = ctx.get('nodeRegistry') as { update(id: string, input: { runtime: Record<string, unknown> }): Promise<unknown> } | undefined
+        await registry?.update(nodeId, {
+          runtime: { ...model.runtime, containerId: result.containerId, mode: 'managed' },
+        })
         provisionStatuses.set(nodeId, { state: 'ready', containerId: result.containerId, updatedAt: new Date().toISOString() })
         return result
       } catch (err) {
@@ -84,6 +89,7 @@ export function apply(ctx: Context): void {
       }
     },
     status: (nodeId: string) => provisionStatuses.get(nodeId),
+    forget: (nodeId: string) => { provisionStatuses.delete(nodeId) },
   })
   ctx.provide('dshbDockerTester', {
     test: async (node: DockerNodeLike) => {
@@ -111,6 +117,6 @@ export { RemoteDockerCli } from './remote-docker-cli.js'
 export { DockerExecutionWorld, DockerWorldRegistry } from './world.js'
 export { DockerFileSystem } from './fs-provider.js'
 export { DockerShellExecutor, DockerSubprocessRuntime } from './process-provider.js'
-export { provisionContainer, listContainers, removeContainer } from './provision.js'
+export { provisionContainer, listContainers, removeContainer, removeManagedContainers } from './provision.js'
 export type { ProvisionConfig, ProvisionResult, ProvisionStage } from './provision.js'
 export type { DockerBackend, HostCommandRunner } from './docker-backend.js'

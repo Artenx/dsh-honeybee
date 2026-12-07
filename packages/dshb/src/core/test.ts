@@ -1,5 +1,6 @@
 import { createConnection } from 'node:net'
-import type { NodeRegistry, NodeSsh, NodeTestReport } from './node-registry.js'
+import type { NodeProfile, NodeRegistry, NodeSsh, NodeTestReport } from './node-registry.js'
+import { legacyNodeFields, normalizeNodeProfile } from './node-model.js'
 
 export interface SshHandshakeTester {
   test(
@@ -33,7 +34,7 @@ export interface NodeTestOverrides {
 }
 
 export interface DockerNodeTester {
-  test(node: { id: string; type: string; ssh?: NodeSsh; docker?: { containerId?: string; image?: string } }): Promise<NodeTestReport>
+  test(node: NodeProfile): Promise<NodeTestReport>
 }
 
 export async function testNode(
@@ -45,14 +46,16 @@ export async function testNode(
 ): Promise<NodeTestReport> {
   const node = registry.get(id)
   if (!node) return { ok: false, error: `node ${id} not found` }
-  if (node.type === 'local-host') {
+  const model = normalizeNodeProfile(node)
+  const legacy = legacyNodeFields(model)
+  if (model.connection.kind === 'local' && model.runtime.kind === 'host') {
     registry.setStatus(id, { reachable: true, lastCheckedAt: new Date().toISOString() })
     return { ok: true, reachable: true }
   }
-  if (node.type === 'local-docker') {
+  if (model.connection.kind === 'local') {
     let report: NodeTestReport
     if (dockerTester) {
-      report = await dockerTester.test({ id: node.id, type: node.type, docker: node.docker })
+      report = await dockerTester.test(node)
     } else {
       report = { ok: true, reachable: true }
     }
@@ -63,8 +66,8 @@ export async function testNode(
     })
     return report
   }
-  if (node.type === 'remote-ssh' || node.type === 'remote-docker') {
-    const ssh = overrides?.ssh ?? node.ssh
+  {
+    const ssh = overrides?.ssh ?? legacy.ssh
     if (!ssh) return { ok: false, error: 'node has no ssh config' }
     let report: NodeTestReport
     if (sshTester) {
@@ -84,8 +87,8 @@ export async function testNode(
     } else {
       report = await testReachability(ssh.host, ssh.port)
     }
-    if (report.ok && node.type === 'remote-docker' && dockerTester) {
-      report = await dockerTester.test({ id: node.id, type: node.type, ssh, docker: node.docker })
+    if (report.ok && model.runtime.kind === 'docker' && dockerTester) {
+      report = await dockerTester.test({ ...node, ssh })
     }
     registry.setStatus(id, {
       reachable: report.reachable,
@@ -94,5 +97,4 @@ export async function testNode(
     })
     return report
   }
-  return { ok: false, error: 'unsupported node type' }
 }

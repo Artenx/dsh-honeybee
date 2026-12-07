@@ -36,7 +36,7 @@ Peer 与状态 JSON 通过同目录临时文件及原子重命名更新，文件
 
 同步 peer 的 SSH 凭据存入 DSH credentials 的 `dshb-core/<peerId>` grant record。API 和表单只读取保存状态；更换 auth kind 会清理旧 auth kind 的秘密字段。peer create/update/remove 通过同一 mutation queue 串行执行，避免并发 PATCH 在凭据读取后基于旧快照覆盖字段。
 
-节点 manifest 只包含非默认 SSH/Docker 节点。SSH keyPath 会从跨实例 profile 中剔除；可迁移的密码/私钥随记录传入目标 credentials，缺少可迁移凭据时保留 `credentialsRequired` 状态。
+节点 manifest 只包含 `connection.kind === 'ssh'` 的节点，本机连接及其 Docker 运行环境不会跨实例同步。SSH keyPath 会从跨实例 profile 中剔除；可迁移的密码/私钥随记录传入目标 credentials，缺少可迁移凭据时保留 `credentialsRequired` 状态。兼容期输出使用派生旧 `type/ssh/docker` 字段，输入同时接受旧字段与 `connection/runtime`。
 
 节点导出、导入、删除和 pending-removal 清理通过 `SyncNodeService` mutation queue 串行执行。待删除 tombstone 先持久化为 pending，再检查活动绑定并清理；workspace bind 在远端目录准备后再次校验 pending 状态，阻止并发绑定跨过删除边界。
 

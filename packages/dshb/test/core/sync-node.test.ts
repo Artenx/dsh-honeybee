@@ -127,7 +127,7 @@ describe('node sync manifest', () => {
       name: 'Remote container',
       type: 'remote-docker',
       ssh: { host: 'docker.example.com', port: 22, username: 'sync', auth: { kind: 'agent' } },
-      docker: { mode: 'existing', containerId: 'remote-container-id' },
+      docker: { mode: 'existing', containerId: 'remote-container-id', restart: 'always' },
     })
     const manifest = await source.service.exportManifest()
     const target = createNodeService()
@@ -137,7 +137,37 @@ describe('node sync manifest', () => {
     expect(result.created).toBe(1)
     expect(imported?.type).toBe('remote-docker')
     expect(imported?.docker?.containerId).toBe('remote-container-id')
+    expect(imported?.docker?.restart).toBe('always')
     expect(target.registry.list().some((node) => node.type === 'local-docker')).toBe(false)
+  })
+
+  it('accepts two-axis profiles in peer manifests', async () => {
+    const source = createNodeService()
+    await source.registry.create({
+      name: 'Remote container',
+      type: 'remote-docker',
+      ssh: { host: 'docker.example.com', port: 22, username: 'sync', auth: { kind: 'agent' } },
+      docker: { mode: 'existing', containerId: 'remote-container-id' },
+    })
+    const manifest = await source.service.exportManifest()
+    const entry = manifest.records[0]
+    const profile = entry.profile!
+    const converted = {
+      metadata: entry.metadata,
+      secrets: entry.secrets,
+      profile: {
+        name: profile.name,
+        connection: { kind: 'ssh', ...profile.ssh },
+        runtime: { kind: 'docker', ...profile.docker },
+      },
+    }
+    const target = createNodeService()
+    const result = await target.service.applyManifest([converted] as never, 'Docker peer')
+    const imported = target.registry.list().find((node) => node.name === 'Remote container')
+
+    expect(result.created).toBe(1)
+    expect(imported?.type).toBe('remote-docker')
+    expect(target.registry.getModel(imported!.id)!.runtime.kind).toBe('docker')
   })
 
   it('does not export host-local SSH key paths as portable node credentials', async () => {

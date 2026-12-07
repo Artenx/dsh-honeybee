@@ -95,14 +95,15 @@ Entries discovered by the Agent during task execution should follow this format:
   - 命中分阶段发布时 `pnpm --filter @artenx/dshb publish` 会打印 `✅ Published package` 但仅暂存；实时状态以 `GET https://registry.npmjs.org/@artenx/dshb?write=true` 的 `dist-tags`/`versions` 为准，`GET /-/stage` 列表可能滞后返回空
 
 [Project Knowledge Summary]
-- Date: 2026-09-25
-- Context: Agent 为验证远程文件预览修复，升级本地 dshb 实例时梳理本地预览环境
+- Date: 2026-12-06
+- Context: Agent 维护本地 DSHB 预览环境并升级 DSH 运行时
 - Category: Environment Configuration
 - Instructions:
-  - 本地预览实例：`dshv2`（`DSH_HOME=/tmp/opencode/dshv2`，端口 3199，npm 安装的 `@artenx/dshb`）；`dshv17`（端口 3205）与 `dshv19preview`（端口 3204）的 `@artenx/dshb` 以 `link:/workspace/dsh-honeybee/packages/dshb` 指向本地源码
-  - 两套 DSH CLI：`/tmp/opencode/dshtool` = 0.1.5-rc.1，`/tmp/opencode/dshtool17` = 0.1.7-rc.1
+  - 当前主预览：`DSH_HOME=/tmp/opencode/dshb-home`，端口 `3300`，DSH 运行时 `/tmp/opencode/dsh-alpha4`（`0.2.3-alpha.4`），Node `/tmp/opencode/node24`（v24.23.0），插件以 `link:/workspace/packages/dshb` 指向本地源码
+  - 启动命令：`env -C /tmp/opencode/dsh-alpha4 DSH_HOME=/tmp/opencode/dshb-home PATH=/tmp/opencode/node24/bin:$PATH ./bin/dsh --profile web --no-open --host 127.0.0.1 --port 3300 --trusted-host 3300-a7eafbe25c708d8b.monkeycode-ai.online`；alpha.4 的浏览器 trust fence 会拒绝未声明 Host，缺少 `--trusted-host` 时预览域名返回 403
+  - 历史本地实例：`dshv2`（`DSH_HOME=/tmp/opencode/dshv2`，端口 3199，npm 安装的 `@artenx/dshb`）；`dshv17`（端口 3205）与 `dshv19preview`（端口 3204）的 `@artenx/dshb` 以 `link:/workspace/dsh-honeybee/packages/dshb` 指向本地源码
+  - 两套旧 DSH CLI：`/tmp/opencode/dshtool` = 0.1.5-rc.1，`/tmp/opencode/dshtool17` = 0.1.7-rc.1
   - 对外预览域名形如 `https://<port>-57aa6cc7315ae197.monkeycode-ai.online/`；DSHB 登录门会把根路径 302 到 `/login`，需用管理员凭据登录
-  - 启动命令：`cd /workspace/dsh-honeybee && DSH_HOME=<home> node <tool>/node_modules/.bin/dsh --profile web --no-open --port <port>`
 
 [Project Knowledge Summary]
 - Date: 2026-09-25
@@ -215,6 +216,7 @@ Entries discovered by the Agent during task execution should follow this format:
   - 远程节点工作区图标替换：DOM 中工作区行顺序为 folder slot、chevron、projectText；远程 SSH/Docker 时隐藏直接子级 `[class*="folder"]` 并把云朵徽标插入该槽位，本地节点保留目录图标。恢复/清理时移除 `data-dshb-workspace-folder-hidden` 与 display:none；扫描时还要清理没有远程徽标的残留隐藏目录，避免本地/未绑定行复用 DOM 后失去目录图标。云朵颜色复用上游 folder 规则：普通行 `--dsw-alias-label-tertiary`，带 `folderActive` 的选中行 `--dsw-alias-state-business-primary`；仅 warning/error tone 使用状态色
   - 模型选择列表前缀：`_badgedName` 在窄容器里可能被 flex 收缩压到 0 宽；对 `_badgedName` 使用 `min-width:max-content`，并保持 `_badge` 可见，超长内容从菜单右侧裁剪即可
   - 同步正确性修复（2026-12-06）：`direction/schedule/syncNodes` 必须保留持久化与表单字段，协调器节点计划使用 `peer.direction` 才能双向推送；会话来源在 journal 完成后依赖 `sync-peer-imports.json`，批量 apply 用 `addMany` 一次落盘；超大会话路径统一走 `session-paths.ts` 的 DSH_HOME/projectKey；pending journal 对象摘要需传给 inbox sweep；peer update 串行化避免并发丢字段；`contentDigest` 必须匹配 `sha256:<64 hex>`；手动停止只关闭 sync 作用域的 relay 直连通道，interactive 远端会话页通道保留
+  - 远程 Docker 节点删除：containerId 可能在 provision 中断时未回写，删除节点必须同时按固定名 `dshb-<nodeId>` 执行 `docker rm -f`；不存在的容器视为已清理，其他失败阻止节点删除。provision 遇到同名容器冲突时先 `docker rm -f <name>` 再重试 `docker run`，避免重建节点被残留容器卡住
   - DSH 插件更新后根路由 404 的根因：dshb-auth 对 `webServer` 做猴补丁，HMR 重载时若上游已重新注册新的 SPA fallback，旧清理函数会无条件把 `fallback` 覆盖回旧处理器（旧处理器可能已随 fiber 销毁）。清理必须只在当前 fallback 仍是自己的 `wrappedFallback` 时恢复 `origFallback`；`register/registerFallback/registerUpgrade` 也只在当前仍指向自己的包装器时恢复。回归测试在 `test/auth/decorate-webserver.test.ts`。注意：从仍有 bug 的旧版（如 0.1.59）升级到修复版 0.1.60 时，HMR 期间执行的仍是旧 cleanup，因此这一次升级必须重启；0.1.60 之后的新更新才走安全清理。193 实测时间线：04:38 装 0.1.60 → 04:40 HMR 后 root 404 → 04:41 重启加载 0.1.60 后恢复
   - 通用教训：dshb 引用上游 hashed class（1gdtu_/4qrvp_/7KE1Ra_ 等）的规则在上游升级后会静默失效（0.2.2 实测 23 个选择器 21 个 0 命中），排障时先在真实 DOM 上 querySelectorAll 数命中再谈冲突；凡基于上游布局结构的覆盖（grid 列、绝对定位、z-index）必须做能力探测而非写死
   - headless Chrome 无法复现该 bug 的原因：MOBILE_QUERY=`(max-width:1023px) and (pointer:coarse)`，headless 报 pointer:fine，dshb 抽屉标记根本没打上（CDP setEmulatedMedia 不支持 pointer 特性，模拟粗指针无效）；真机差异要靠 dshb-debug 面板（#dshb-debug，含 layout 转储）在真机上取证

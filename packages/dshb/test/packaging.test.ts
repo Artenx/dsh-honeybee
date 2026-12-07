@@ -30,9 +30,9 @@ describe('single-package distribution', () => {
 
     expect(pkg.version).toBe('0.1.61')
     expect(pkg.dsh.compatibility.dshReleases).toBe(pkg.engines.dsh)
-    expect(pkg.engines.dsh).toContain('>=0.2.2-rc.1 <0.2.3')
+    expect(pkg.engines.dsh).toBe('<0.2.4')
     for (const [name, range] of Object.entries(pkg.peerDependencies)) {
-      if (name.startsWith('@deepseek-ai/dsh-')) expect(range).toContain('>=0.2.2-rc.1 <0.2.3')
+      if (name.startsWith('@deepseek-ai/dsh-')) expect(range).toBe('<0.2.4')
     }
     expect(pkg.dsh.compatibility.nodeVersions).toBe('>=22.13')
     expect(pkg.peerDependencies).not.toHaveProperty('@deepseek-ai/dsh-client-runtime')

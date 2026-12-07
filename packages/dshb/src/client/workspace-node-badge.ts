@@ -1,8 +1,9 @@
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import {
-  isRemoteNodeType,
+  isRemoteNode,
   nodeBadgeDetails,
   nodeBadgeTone,
+  nodeBadgeType,
   resolveWorkspaceNodeBadge,
   type NodeBadgeBinding,
   type NodeBadgeNode,
@@ -104,7 +105,7 @@ function directRowChild(row: HTMLElement, classPart: string): HTMLElement | unde
 }
 
 function replaceWorkspaceFolder(state: WorkspaceNodeBadgeState): boolean {
-  return state.kind === 'bound' && isRemoteNodeType(state.node.type)
+  return state.kind === 'bound' && isRemoteNode(state.node)
 }
 
 function hideWorkspaceFolder(row: HTMLElement): void {
@@ -248,7 +249,7 @@ export function installWorkspaceNodeBadges(ctx: ClientContext): () => void {
     badge.setAttribute('aria-label', details)
     badge.dataset.state = state.kind
     badge.dataset.tone = badgeTone(state)
-    if (state.kind === 'bound') badge.dataset.nodeType = state.node.type
+    if (state.kind === 'bound') badge.dataset.nodeType = nodeBadgeType(state.node)
     badge.tabIndex = 0
 
     const icon = document.createElement('span')

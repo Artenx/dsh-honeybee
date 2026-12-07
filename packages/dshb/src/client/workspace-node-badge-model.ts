@@ -1,9 +1,13 @@
+import { nodeTypeOf, type NodeConnection, type NodeRuntime } from '../core/node-model.js'
+
 export type NodeBadgeNodeType = 'local-host' | 'local-docker' | 'remote-ssh' | 'remote-docker'
 
 export interface NodeBadgeNode {
   id: string
   name: string
   type: NodeBadgeNodeType
+  connection?: NodeConnection
+  runtime?: NodeRuntime
   status?: { reachable?: boolean; lastCheckedAt?: string; error?: string }
   provision?: { state: 'provisioning' | 'ready' | 'failed'; error?: string; updatedAt?: string }
   sync?: {
@@ -36,6 +40,14 @@ export type NodeBadgeTone = 'normal' | 'muted' | 'warning' | 'error'
 
 export function isRemoteNodeType(type: NodeBadgeNodeType): boolean {
   return type === 'remote-ssh' || type === 'remote-docker'
+}
+
+export function nodeBadgeType(node: NodeBadgeNode): NodeBadgeNodeType {
+  return node.connection && node.runtime ? nodeTypeOf(node.connection, node.runtime) : node.type
+}
+
+export function isRemoteNode(node: NodeBadgeNode): boolean {
+  return isRemoteNodeType(nodeBadgeType(node))
 }
 
 export function normalizeWorkspacePath(path: string): string {
@@ -119,7 +131,7 @@ export function nodeBadgeDetails(state: WorkspaceNodeBadgeState): string {
     return lines.join('\n')
   }
 
-  const lines = [state.node.name, `${nodeTypeLabel(state.node.type)} · ${nodeStatusLabel(state.node)}`, `远端路径：${state.binding.remotePath}`]
+  const lines = [state.node.name, `${nodeTypeLabel(nodeBadgeType(state.node))} · ${nodeStatusLabel(state.node)}`, `远端路径：${state.binding.remotePath}`]
   if (state.node.sync?.sourceName) lines.push(`来源：${state.node.sync.sourceName}`)
   if (state.node.status?.error) lines.push(`状态说明：${state.node.status.error}`)
   return lines.join('\n')

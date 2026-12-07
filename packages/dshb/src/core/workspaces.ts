@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { NodeRegistry } from './node-registry.js'
+import { normalizeNodeProfile } from './node-model.js'
 import type { WorkspaceBindingsStore } from './workspace-bindings.js'
 import type { SyncNodeService } from './sync/node-sync.js'
 
@@ -91,20 +92,20 @@ export function registerWorkspaceRoutes(
             sendJson(res, 404, { ok: false, error: 'node not found' })
             return
           }
+          const model = registry.getModel(node.id) ?? normalizeNodeProfile(node)
           if (syncNodes?.isPendingRemoval(node.id)) {
             sendJson(res, 409, { ok: false, code: 'node/pending-removal', error: '节点等待工作区解绑后清理' })
             return
           }
           const remotePath = String(body.remotePath)
-          if (node.type === 'local-host') {
+          if (model.connection.kind === 'local' && model.runtime.kind === 'host') {
             sendJson(res, 200, { ok: true, mirrorPath: remotePath })
             return
           }
           const slug = slugify(String(body.name ?? remotePath.split('/').filter(Boolean).pop() ?? 'workspace'))
           const mirrorPath = bindings.mirrorRoot(node.id, slug)
           try {
-            const isDocker = node.type === 'local-docker' || node.type === 'remote-docker'
-            if (isDocker) {
+            if (model.runtime.kind === 'docker') {
               const dockerWorlds = ctx.get('dshbDockerWorldsGeneric') as WorldsLike | undefined
               if (!dockerWorlds) {
                 sendJson(res, 503, { ok: false, error: 'Docker 执行世界不可用（dshb-exec-docker 未加载）' })
@@ -161,11 +162,11 @@ interface RemoteWorldLike {
   } | undefined>
 }
 
-function resolveRemoteWorld(ctx: Context, node: { type: string }): RemoteWorldLike | undefined {
-  if (node.type === 'local-docker' || node.type === 'remote-docker') {
+function resolveRemoteWorld(ctx: Context, connection: 'local' | 'ssh', runtime: 'host' | 'docker'): RemoteWorldLike | undefined {
+  if (runtime === 'docker') {
     return ctx.get('dshbDockerWorldsGeneric') as RemoteWorldLike | undefined
   }
-  if (node.type === 'remote-ssh') {
+  if (connection === 'ssh') {
     return ctx.get('dshbWorlds') as RemoteWorldLike | undefined
   }
   return undefined
@@ -202,13 +203,18 @@ export function registerRemoteDownloadRoutes(ctx: Context, registry: NodeRegistr
           sendJson(res, 502, { ok: false, bound: true, error: 'node not found' })
           return
         }
-        const worlds = resolveRemoteWorld(ctx, node)
+        const model = registry.getModel(hit.nodeId) ?? (node ? normalizeNodeProfile(node) : undefined)
+        if (!model) {
+          sendJson(res, 502, { ok: false, bound: true, error: 'node not found' })
+          return
+        }
+        const worlds = resolveRemoteWorld(ctx, model.connection.kind, model.runtime.kind)
         if (!worlds) {
           sendJson(res, 502, { ok: false, bound: true, error: '远程执行世界不可用' })
           return
         }
         try {
-          const world = await worlds.ensure(node.id)
+          const world = await worlds.ensure(model.id)
           if (!world) {
             sendJson(res, 502, { ok: false, bound: true, error: '节点执行世界未就绪' })
             return

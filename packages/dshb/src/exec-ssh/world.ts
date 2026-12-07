@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ExecutionWorldProvider, NodeTestReport } from '../router/types.js'
 import { sharedWorldResolver } from '../router/resolve.js'
+import { normalizeNodeProfile } from '../core/node-model.js'
 import { SshConnectionPool } from './connection-pool.js'
 import { SshExecutor } from './executor.js'
 import { SshFileSystem } from './fs-provider.js'
@@ -57,7 +58,7 @@ export class SshExecutionWorld implements ExecutionWorldProvider {
 }
 
 interface NodeRegistryLike {
-  get(id: string): { id: string; type: string; ssh?: { host: string; port: number; username: string; auth: { kind: 'password' | 'key' | 'agent'; keyPath?: string }; jump?: Array<{ host: string; port?: number; username?: string; keyPath?: string }> } } | undefined
+  get(id: string): unknown
   getSecrets(id: string): Promise<{ password?: string; privateKey?: string; passphrase?: string } | undefined>
 }
 
@@ -85,16 +86,18 @@ export class SshWorldRegistry {
     if (existing) return existing
     if (!this.nodeRegistry) return undefined
     const node = this.nodeRegistry.get(nodeId)
-    if (!node || (node.type !== 'remote-ssh' && node.type !== 'remote-docker') || !node.ssh) return undefined
+    if (!node) return undefined
+    const model = normalizeNodeProfile(node)
+    if (model.connection.kind !== 'ssh') return undefined
     const secrets = (await this.nodeRegistry.getSecrets(nodeId)) ?? {}
     return this.register({
       nodeId,
-      host: node.ssh.host,
-      port: node.ssh.port,
-      username: node.ssh.username,
-      auth: node.ssh.auth,
+      host: model.connection.host,
+      port: model.connection.port,
+      username: model.connection.username,
+      auth: model.connection.auth,
       secrets,
-      jump: node.ssh.jump,
+      jump: model.connection.jump,
     })
   }
 

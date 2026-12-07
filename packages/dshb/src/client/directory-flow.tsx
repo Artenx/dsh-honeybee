@@ -7,8 +7,15 @@ interface NodeProfileView {
   id: string
   name: string
   type: 'local-host' | 'local-docker' | 'remote-ssh' | 'remote-docker'
+  connection?: { kind: 'local' } | { kind: 'ssh' }
+  runtime?: { kind: 'host' } | { kind: 'docker' }
   status?: { reachable?: boolean }
   sync?: { importedVia?: 'peer' | 'offline'; sourceName?: string; pendingRemoval?: boolean }
+}
+
+function isLocalHostNode(node: NodeProfileView): boolean {
+  if (node.connection && node.runtime) return node.connection.kind === 'local' && node.runtime.kind === 'host'
+  return node.type === 'local-host'
 }
 
 interface DirEntry {
@@ -169,7 +176,7 @@ export function DirectoryFlowOccupant(props: DirectoryFlowOwnerProps): ReactElem
       const node = nodes.find((n) => n.id === nodeId)
       if (!node) return
       let pickedPath = path
-      if (node.type !== 'local-host') {
+      if (!isLocalHostNode(node)) {
         const res = await fetch('/api/dshb/workspaces/bind', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -214,7 +221,7 @@ export function DirectoryFlowOccupant(props: DirectoryFlowOwnerProps): ReactElem
           <option value="">选择节点…</option>
           {selectableNodes.map((n) => {
             const typeLabel =
-              n.type === 'local-host' ? '本地' : n.type === 'remote-ssh' ? '远程 SSH' : n.type === 'local-docker' ? '本地 Docker' : n.type === 'remote-docker' ? '远程 Docker' : n.type
+              n.type === 'local-host' ? '本地' : n.type === 'remote-ssh' ? '远程宿主机' : n.type === 'local-docker' ? '本地 Docker' : n.type === 'remote-docker' ? '远程 Docker' : n.type
             return (
               <option key={n.id} value={n.id}>
                 {n.name}（{typeLabel}{n.sync?.importedVia === 'peer' && n.sync.sourceName ? ` · 同步自 ${n.sync.sourceName}` : ''}）

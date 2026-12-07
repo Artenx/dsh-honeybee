@@ -8,7 +8,7 @@ import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import { sharedCredentialStore } from './credentials.js'
 import { decorateWebServer } from './decorate-webserver.js'
 import { AuthGate, isTrustedAuthRequest, type BrowserSessionSecretProvider } from './gate.js'
-import { installLoopbackCompat } from './loopback-compat.js'
+import { installLoopbackCompat, installUpstreamCompat } from './loopback-compat.js'
 import { LoginRateLimiter } from './ratelimit.js'
 import { registerAuthRoutes } from './routes.js'
 import { browserSessionSecret } from '../core/sync/relay-auth.js'
@@ -124,6 +124,20 @@ function registerFrontendBootRaceWorkaround(ctx: Context): void {
 }
 
 export function apply(ctx: Context): void {
+  registerFrontendBootRaceWorkaround(ctx)
+  ctx.inject(['connection'], (connCtx: Context) => {
+    const connection = (connCtx as unknown as { connection?: { authentication?: unknown } }).connection
+    const upstreamAuth = (connCtx as unknown as { get(name: string): unknown }).get('connection.authentication') !== undefined
+      || connection?.authentication !== undefined
+    if (upstreamAuth) {
+      connCtx.effect(() => connCtx.webServer.tapIndex(installUpstreamCompat))
+      return
+    }
+    applyLegacyAuth(connCtx)
+  })
+}
+
+function applyLegacyAuth(ctx: Context): void {
   const store = sharedCredentialStore()
   // relay cookie 校验需读 dsh browser-session 密钥；credentials 可能晚于
   // auth 插件就绪，provider 每次按需读取并缓存（密钥仅在凭据重置时变化）。
@@ -146,7 +160,6 @@ export function apply(ctx: Context): void {
   }
   const gate = new AuthGate(store, browserSecretProvider)
   ctx.effect(() => decorateWebServer(ctx.webServer, store, gate))
-  registerFrontendBootRaceWorkaround(ctx)
   ctx.effect(() => ctx.webServer.tapIndex(installLoopbackCompat))
   registerAuthRoutes(ctx, store, new LoginRateLimiter())
 

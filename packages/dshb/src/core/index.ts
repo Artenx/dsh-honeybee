@@ -241,10 +241,10 @@ function reprovisionDockerNodes(ctx: Context, registry: NodeRegistry): void {
     void (async () => {
       const provisioner = ctx.get('dshbDockerProvisioner') as { provision(nodeId: string): Promise<unknown> } | undefined
       if (!provisioner) return
-      for (const node of registry.list()) {
-        if (node.type !== 'local-docker' && node.type !== 'remote-docker') continue
-        if (!node.docker?.image) continue
-        if (node.docker?.containerId) continue
+      for (const node of registry.listModels()) {
+        if (node.runtime.kind !== 'docker') continue
+        if (!node.runtime.image) continue
+        if (node.runtime.containerId) continue
         try {
           await provisioner.provision(node.id)
         } catch {
@@ -270,11 +270,10 @@ function warmupWorlds(ctx: Context, registry: NodeRegistry, bindings: WorkspaceB
         return
       }
       for (const b of list) {
-        const node = registry.get(b.nodeId)
-        if (!node || node.type === 'local-host') continue
+        const node = registry.getModel(b.nodeId)
+        if (!node || (node.connection.kind === 'local' && node.runtime.kind === 'host')) continue
         try {
-          const isDocker = node.type === 'local-docker' || node.type === 'remote-docker'
-          const worlds = isDocker
+          const worlds = node.runtime.kind === 'docker'
             ? (ctx.get('dshbDockerWorldsGeneric') as WarmupWorldsLike | undefined)
             : (ctx.get('dshbWorlds') as WarmupWorldsLike | undefined)
           if (!worlds) continue

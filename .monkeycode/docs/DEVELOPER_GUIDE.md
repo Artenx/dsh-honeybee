@@ -23,6 +23,12 @@ pnpm exec vitest run packages/dshb/test/client/workspace-node-badge.test.ts
 # 运行同步会话路径与恢复边界测试
 pnpm exec vitest run packages/dshb/test/core/sync-session-paths.test.ts packages/dshb/test/core/sync-session.test.ts
 
+# 运行 Docker 容器供给清理测试
+pnpm exec vitest run packages/dshb/test/exec-docker/provision.test.ts
+
+# 运行工作节点两轴模型、Registry 与 API 兼容测试
+pnpm exec vitest run packages/dshb/test/core/node-model.test.ts packages/dshb/test/core/node-registry-two-axis.test.ts packages/dshb/test/core/node-routes.test.ts packages/dshb/test/core/node-uniqueness.test.ts
+
 # 运行 TypeScript 类型检查
 pnpm --filter @artenx/dshb run typecheck
 ```

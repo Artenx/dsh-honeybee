@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isRemoteNode,
   isRemoteNodeType,
   nodeBadgeDetails,
   nodeBadgeTone,
+  nodeBadgeType,
   nodeStatusLabel,
   nodeTypeLabel,
   normalizeWorkspacePath,
@@ -32,6 +34,16 @@ describe('workspace node badge model', () => {
     expect(isRemoteNodeType('remote-docker')).toBe(true)
     expect(isRemoteNodeType('local-host')).toBe(false)
     expect(isRemoteNodeType('local-docker')).toBe(false)
+  })
+
+  it('derives display type from two-axis fields', () => {
+    const twoAxis = node({
+      type: 'local-host',
+      connection: { kind: 'ssh', host: '10.0.0.8', port: 22, username: 'root', auth: { kind: 'agent' } },
+      runtime: { kind: 'docker', mode: 'existing', containerId: 'abc' },
+    })
+    expect(nodeBadgeType(twoAxis)).toBe('remote-docker')
+    expect(isRemoteNode(twoAxis)).toBe(true)
   })
 
   it('normalizes POSIX and Windows paths for exact matching', () => {

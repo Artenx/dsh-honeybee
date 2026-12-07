@@ -3,7 +3,9 @@ import { mkdirSync, readdirSync } from 'node:fs'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { resolveHostRunner } from '../exec-docker/host-runner.js'
+import { removeManagedContainers } from '../exec-docker/provision.js'
 import { NodeRegistry, type NodeProfile, type NodeType } from './node-registry.js'
+import { normalizeNodeProfile } from './node-model.js'
 import { readSshConfig, resolveSshConfigEntry } from './ssh-config.js'
 import type { KnownHostsStore } from './known-hosts.js'
 import { testNode, type SshHandshakeTester, type DockerNodeTester } from './test.js'
@@ -17,8 +19,8 @@ interface WorldsLike {
   } | undefined>
 }
 
-function resolveWorlds(ctx: Context, nodeType: string): WorldsLike | undefined {
-  if (nodeType === 'local-docker' || nodeType === 'remote-docker') {
+function resolveWorlds(ctx: Context, runtime: 'host' | 'docker'): WorldsLike | undefined {
+  if (runtime === 'docker') {
     return ctx.get('dshbDockerWorldsGeneric') as WorldsLike | undefined
   }
   return ctx.get('dshbWorlds') as WorldsLike | undefined
@@ -69,6 +71,7 @@ const VALID_TYPES: NodeType[] = ['local-host', 'local-docker', 'remote-ssh', 're
 interface DockerProvisionerLike {
   provision(nodeId: string): Promise<unknown>
   status(nodeId: string): { state: string; error?: string; containerId?: string; updatedAt: string } | undefined
+  forget?(nodeId: string): void
 }
 
 interface WorkspaceRegistryLike {
@@ -76,8 +79,8 @@ interface WorkspaceRegistryLike {
 }
 
 function maybeProvision(ctx: Context, node: NodeProfile): boolean {
-  if (node.type !== 'local-docker' && node.type !== 'remote-docker') return false
-  if (!node.docker?.image) return false
+  const model = normalizeNodeProfile(node)
+  if (model.runtime.kind !== 'docker' || !model.runtime.image) return false
   const provisioner = ctx.get('dshbDockerProvisioner') as DockerProvisionerLike | undefined
   if (!provisioner) return false
   void provisioner.provision(node.id).catch(() => {})
@@ -110,9 +113,11 @@ export async function registerNodeRoutes(
             sendJson(res, 409, { ok: false, code: 'node/pending-removal', error: '节点等待工作区解绑后清理' })
             return
           }
-          const path = new URL(req.url ?? '/', 'http://x').searchParams.get('path') ?? (node.type === 'local-host' ? process.env.HOME ?? '/' : '/')
+          const model = registry.getModel(resourceId) ?? normalizeNodeProfile(node)
+          const isLocalHost = model.connection.kind === 'local' && model.runtime.kind === 'host'
+          const path = new URL(req.url ?? '/', 'http://x').searchParams.get('path') ?? (isLocalHost ? process.env.HOME ?? '/' : '/')
           try {
-            if (node.type === 'local-host') {
+            if (isLocalHost) {
               const entries = readdirSync(path, { withFileTypes: true }).map((e) => ({
                 name: e.name,
                 path: `${path.replace(/\/$/, '')}/${e.name}`,
@@ -122,7 +127,7 @@ export async function registerNodeRoutes(
               sendJson(res, 200, { ok: true, path, entries })
               return
             }
-            const worlds = resolveWorlds(ctx, node.type)
+            const worlds = resolveWorlds(ctx, model.runtime.kind)
             if (!worlds) {
               sendJson(res, 503, { ok: false, error: '远程执行世界不可用' })
               return
@@ -157,12 +162,13 @@ export async function registerNodeRoutes(
             return
           }
           try {
-            if (node.type === 'local-host') {
+            const model = registry.getModel(resourceId) ?? normalizeNodeProfile(node)
+            if (model.connection.kind === 'local' && model.runtime.kind === 'host') {
               mkdirSync(path, { recursive: true })
               sendJson(res, 200, { ok: true, path })
               return
             }
-            const worlds = resolveWorlds(ctx, node.type)
+            const worlds = resolveWorlds(ctx, model.runtime.kind)
             if (!worlds) {
               sendJson(res, 503, { ok: false, error: '远程执行世界不可用' })
               return
@@ -189,12 +195,16 @@ export async function registerNodeRoutes(
             return
           }
           const nodes = registry.list()
+          const models = registry.listModels()
+          const modelById = new Map(models.map((model) => [model.id, model]))
           const syncViews = syncNodes?.views(nodes.map((node) => node.id))
           const withFlags = await Promise.all(
             nodes.map(async (n) => {
               const sync = syncViews?.get(n.id)
+              const model = modelById.get(n.id)
               return {
                 ...n,
+                ...(model ? { connection: model.connection, runtime: model.runtime } : {}),
                 hasSecret: await registry.hasSecret(n.id),
                 status: registry.status(n.id),
                 provision: provisioner?.status(n.id),
@@ -213,20 +223,41 @@ export async function registerNodeRoutes(
             return
           }
           const type = String(body.type ?? '') as NodeType
-          if (!VALID_TYPES.includes(type)) {
+          const hasTwoAxis = body.connection !== undefined || body.runtime !== undefined
+          const hasLegacy = body.type !== undefined || body.ssh !== undefined || body.docker !== undefined
+          if (hasTwoAxis && hasLegacy) {
+            sendJson(res, 400, { ok: false, error: '不能同时提交 connection/runtime 与 type/ssh/docker' })
+            return
+          }
+          if (hasTwoAxis && (body.connection === undefined || body.runtime === undefined)) {
+            sendJson(res, 400, { ok: false, error: 'connection 与 runtime 必须同时提交' })
+            return
+          }
+          if (!hasTwoAxis && !VALID_TYPES.includes(type)) {
             sendJson(res, 400, { ok: false, error: 'type 必须是 local-host/local-docker/remote-ssh/remote-docker' })
             return
           }
           try {
             const node: NodeProfile = await registry.create({
               name: String(body.name ?? ''),
-              type,
+              type: hasTwoAxis ? undefined : type,
+              connection: body.connection as never,
+              runtime: body.runtime as never,
               ssh: body.ssh as never,
               docker: body.docker as never,
               secrets: body.secrets as never,
             })
+            const model = registry.getModel(node.id)
             const provision = maybeProvision(ctx, node)
-            sendJson(res, 201, { ok: true, node: { ...node, hasSecret: await registry.hasSecret(node.id) }, provisioning: provision })
+            sendJson(res, 201, {
+              ok: true,
+              node: {
+                ...node,
+                ...(model ? { connection: model.connection, runtime: model.runtime } : {}),
+                hasSecret: await registry.hasSecret(node.id),
+              },
+              provisioning: provision,
+            })
           } catch (err) {
             sendJson(res, 409, { ok: false, error: err instanceof Error ? err.message : String(err) })
           }
@@ -244,7 +275,16 @@ export async function registerNodeRoutes(
             sendJson(res, 404, { ok: false, error: 'node not found' })
             return
           }
-          sendJson(res, 200, { ok: true, node: { ...node, hasSecret: await registry.hasSecret(node.id), status: registry.status(resourceId) } })
+          const model = registry.getModel(resourceId)
+          sendJson(res, 200, {
+            ok: true,
+            node: {
+              ...node,
+              ...(model ? { connection: model.connection, runtime: model.runtime } : {}),
+              hasSecret: await registry.hasSecret(node.id),
+              status: registry.status(resourceId),
+            },
+          })
           return
         }
 
@@ -257,6 +297,8 @@ export async function registerNodeRoutes(
           try {
             const node = await registry.update(resourceId, {
               name: body.name as string | undefined,
+              connection: body.connection as never,
+              runtime: body.runtime as never,
               ssh: body.ssh as never,
               docker: body.docker as never,
               secrets: body.secrets as never,
@@ -265,8 +307,17 @@ export async function registerNodeRoutes(
             const dockerWorlds = ctx.get('dshbDockerWorlds') as { remove?: (id: string) => void } | undefined
             sshWorlds?.remove?.(resourceId)
             dockerWorlds?.remove?.(resourceId)
+            const model = registry.getModel(node.id)
             const provision = maybeProvision(ctx, node)
-            sendJson(res, 200, { ok: true, node: { ...node, hasSecret: await registry.hasSecret(node.id) }, provisioning: provision })
+            sendJson(res, 200, {
+              ok: true,
+              node: {
+                ...node,
+                ...(model ? { connection: model.connection, runtime: model.runtime } : {}),
+                hasSecret: await registry.hasSecret(node.id),
+              },
+              provisioning: provision,
+            })
           } catch (err) {
             sendJson(res, 404, { ok: false, error: err instanceof Error ? err.message : String(err) })
           }
@@ -279,6 +330,7 @@ export async function registerNodeRoutes(
             sendJson(res, 404, { ok: false, error: 'node not found' })
             return
           }
+          const model = registry.getModel(resourceId) ?? normalizeNodeProfile(node)
 
           const attached = bindings.list().filter((binding) => binding.nodeId === resourceId)
           let workspaceRegistry: WorkspaceRegistryLike | undefined
@@ -316,13 +368,14 @@ export async function registerNodeRoutes(
 
           try {
             const removeNode = async (): Promise<void> => {
-              if ((node.type === 'local-docker' || node.type === 'remote-docker') && node.docker?.containerId) {
+              if (model.runtime.kind === 'docker') {
                 const runner = await resolveHostRunner(ctx, node)
                 if (!runner) throw new Error('Docker 节点执行环境不可用，节点未删除')
-                const result = await runner.run(['docker', 'rm', '-f', node.docker.containerId])
-                if (result.code !== 0) throw new Error((result.stderr || result.stdout).trim() || '删除容器失败，节点未删除')
+                await removeManagedContainers(runner, resourceId, model.runtime.containerId)
               }
               await registry.remove(resourceId)
+              const provisioner = ctx.get('dshbDockerProvisioner') as DockerProvisionerLike | undefined
+              provisioner?.forget?.(resourceId)
               const sshWorlds = ctx.get('dshbSshWorlds') as { remove?: (id: string) => void } | undefined
               const dockerWorlds = ctx.get('dshbDockerWorlds') as { remove?: (id: string) => void } | undefined
               sshWorlds?.remove?.(resourceId)

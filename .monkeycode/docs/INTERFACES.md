@@ -2,7 +2,7 @@
 
 ## 工作节点
 
-节点类型为 `local-host`、`local-docker`、`remote-ssh` 和 `remote-docker`。节点档案由 `NodeRegistry` 管理；秘密载荷通过 DSH credentials 保存，节点 API 只暴露存在性标识。
+节点内部以 `connection`（`local`/`ssh`）与 `runtime`（`host`/`docker`）两轴描述，兼容期派生 `local-host`、`local-docker`、`remote-ssh` 和 `remote-docker` 四种旧类型。旧 `type/ssh/docker` 档案在读取时归一化为两轴，新档案只保存两轴字段；旧 API 请求仍可提交旧字段，新请求可提交 `connection/runtime`，混合字段会被拒绝。节点 API 响应同时包含两轴与派生旧字段。Docker 运行环境支持 CPU、内存限额与 `restart` 策略，异常退出自动重启对应 `restart=always`。秘密载荷通过 DSH credentials 保存，节点 API 只暴露存在性标识。删除 Docker 节点时，服务按已保存 `containerId` 与固定容器名 `dshb-<nodeId>` 兜底清理；不存在的容器视为已清理，其他删除错误阻止节点删除。provision 遇到同名容器冲突会先清理残留容器再重试创建。
 
 ## 侧栏工作区节点标识
 
@@ -44,7 +44,7 @@ interface SyncPeer {
 
 ## 同步节点管理 API
 
-现有路由由 DSHB WebServer 认证门保护：
+现有路由在旧版 DSH 上由 DSHB WebServer 认证门保护；alpha.4 检测到上游 `connection.authentication` 时改用 DSH 自带认证：
 
 - `GET /api/dshb/sync/peers`：列出 peer 元数据和 `hasSecret` 存在标识。
 - `POST /api/dshb/sync/peers`：创建 peer，可选传入嵌套 `secrets`。
@@ -94,8 +94,8 @@ SSH `password`、`privateKey` 和 `passphrase` 通过 `credentialKey('dshb-core'
 
 内部节点数据接口位于同一 loopback-only namespace：
 
-- `GET /api/dshb/sync/internal/nodes/manifest`：导出 `remote-ssh`、`remote-docker` 节点与来源版本，过滤 `local-host` 和 `local-docker`。
-- `POST /api/dshb/sync/internal/nodes/apply`：按来源身份和 revision 幂等应用节点记录及 tombstone。
+- `GET /api/dshb/sync/internal/nodes/manifest`：导出 `connection.kind === 'ssh'` 的宿主机与 Docker 节点及来源版本，过滤本机连接；输出在兼容期继续使用派生旧 `type/ssh/docker` 字段。
+- `POST /api/dshb/sync/internal/nodes/apply`：按来源身份和 revision 幂等应用节点记录及 tombstone；manifest profile 同时接受旧 `type/ssh/docker` 与 `connection/runtime`，混合字段按协议错误拒绝。
 - 活动 workspace 仍绑定待删除节点时，服务保留 profile/credentials、标记 `pendingRemoval` 并阻止新绑定；工作区解除后由节点列表刷新触发清理。
 - Manifest 不携带源端 SSH keyPath；缺少可迁移密码/私钥时记录 `credentialsRequired`，允许目标实例继续使用其本地凭据。
 - `syncSessions: true` 时，协调器交换符合远程工作区范围的 session、事件、附件、spill 对象、项目指令快照和 workspace membership；`local-host`、`local-docker` 与 cwd 不匹配的记录不会导出。

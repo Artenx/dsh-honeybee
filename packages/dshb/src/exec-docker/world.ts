@@ -12,6 +12,7 @@ export interface DockerNodeConfig {
 
 interface SshExecutorLike {
   exec(argv: string[], cwd: string, env?: Record<string, string>, stdinData?: Buffer): Promise<{ code: number; stdout: string; stderr: string }>
+  pty(argv: string[], cwd: string, env: Record<string, string>, cols: number, rows: number, terminalType?: string): Promise<{ channel: NodeJS.ReadWriteStream; resize: (cols: number, rows: number) => void; kill: () => void }>
 }
 
 export class DockerExecutionWorld implements ExecutionWorldProvider {

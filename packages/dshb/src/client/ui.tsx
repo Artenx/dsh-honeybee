@@ -15,6 +15,7 @@ import { installWorkspaceNodeBadges } from './workspace-node-badge.js'
 import { openRemoteSessionFromHash } from './remote-session-bootstrap.js'
 import { SyncPeersSection } from './sync-peers.js'
 import { SyncOfflineSection } from './sync-offline.js'
+import { EMPTY_FORM, buildNodePayload, type FormState } from './node-form.js'
 
 export const inject = ['connection', 'workspaces', 'slots', 'layout', 'conversation', 'sessions', 'uiWorkspace']
 
@@ -24,6 +25,8 @@ interface NodeProfileView {
   id: string
   name: string
   type: 'local-host' | 'local-docker' | 'remote-ssh' | 'remote-docker'
+  connection?: { kind: 'local' } | { kind: 'ssh'; host: string; port: number; username: string; auth: { kind: 'password' | 'key' | 'agent'; keyPath?: string } }
+  runtime?: { kind: 'host' } | { kind: 'docker'; mode: string; containerId?: string; image?: string; resources?: { cpus?: number; memoryMB?: number }; restart?: 'no' | 'always' | 'unless-stopped' | 'on-failure' }
   ssh?: {
     host: string
     port: number
@@ -35,6 +38,7 @@ interface NodeProfileView {
     containerId?: string
     mode?: string
     resources?: { cpus?: number; memoryMB?: number }
+    restart?: 'no' | 'always' | 'unless-stopped' | 'on-failure'
   }
   hasSecret: { hasPassword: boolean; hasKey: boolean; hasPassphrase: boolean }
   status?: { reachable?: boolean; lastCheckedAt?: string; error?: string }
@@ -51,36 +55,26 @@ interface SshConfigEntryView {
   hasProxyJump: boolean
 }
 
-interface FormState {
-  name: string
-  type: 'local-host' | 'local-docker' | 'remote-ssh' | 'remote-docker'
-  host: string
-  port: string
-  username: string
-  authKind: 'password' | 'key' | 'agent'
-  password: string
-  privateKey: string
-  passphrase: string
-  keyPath: string
-  dockerImage: string
-  dockerCpus: string
-  dockerMemory: string
+function nodeConnectionKind(node: NodeProfileView): 'local' | 'ssh' {
+  if (node.connection) return node.connection.kind
+  return node.type === 'remote-ssh' || node.type === 'remote-docker' ? 'ssh' : 'local'
 }
 
-const EMPTY_FORM: FormState = {
-  name: '',
-  type: 'remote-ssh',
-  host: '',
-  port: '22',
-  username: '',
-  authKind: 'password',
-  password: '',
-  privateKey: '',
-  passphrase: '',
-  keyPath: '',
-  dockerImage: '',
-  dockerCpus: '',
-  dockerMemory: '',
+function nodeRuntimeKind(node: NodeProfileView): 'host' | 'docker' {
+  if (node.runtime) return node.runtime.kind
+  return node.type === 'local-docker' || node.type === 'remote-docker' ? 'docker' : 'host'
+}
+
+function nodeKindLabel(node: NodeProfileView): string {
+  const type = nodeConnectionKind(node) === 'ssh' ? 'remote' : 'local'
+  const runtime = nodeRuntimeKind(node) === 'docker' ? 'docker' : 'host'
+  return type === 'local' && runtime === 'host'
+    ? '默认环境（本地）'
+    : type === 'remote' && runtime === 'host'
+      ? '远程宿主机'
+      : type === 'local' && runtime === 'docker'
+        ? '本地 Docker'
+        : '远程 Docker'
 }
 
 type Notice = { kind: 'ok' | 'error'; text: string } | undefined
@@ -130,6 +124,28 @@ const dangerOutlineButtonStyle: CSSProperties = {
   color: 'var(--dsw-alias-state-error-primary)',
   background: 'transparent',
 }
+const segmentedControlStyle: CSSProperties = {
+  display: 'flex',
+  gap: 2,
+  padding: 2,
+  border: '1px solid var(--dsw-alias-border-l2)',
+  borderRadius: 8,
+  background: 'var(--dsw-alias-bg-layer-1)',
+}
+const segmentButtonStyle = (active: boolean, disabled: boolean): CSSProperties => ({
+  ...buttonStyle,
+  flex: 1,
+  minWidth: 0,
+  height: 32,
+  padding: '0 10px',
+  borderRadius: 6,
+  border: active ? '1px solid var(--dsw-alias-border-l2)' : '1px solid transparent',
+  background: active ? 'var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover))' : 'transparent',
+  color: active ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary, var(--dsw-alias-label-tertiary))',
+  fontWeight: active ? 600 : 400,
+  opacity: disabled ? 0.55 : 1,
+  cursor: disabled ? 'not-allowed' : 'pointer',
+})
 
 function useNodes(reloadKey: number): NodeProfileView[] {
   const [nodes, setNodes] = useState<NodeProfileView[]>([])
@@ -196,20 +212,24 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
       }
       const node = nodes.find((n) => n.id === id)
       if (!node) return
+      const ssh = node.connection?.kind === 'ssh' ? node.connection : node.ssh
+      const docker = node.runtime?.kind === 'docker' ? node.runtime : node.docker
       setForm({
         name: node.name,
-        type: node.type,
-        host: node.ssh?.host ?? '',
-        port: String(node.ssh?.port ?? 22),
-        username: node.ssh?.username ?? '',
-        authKind: node.ssh?.auth.kind ?? 'password',
+        connectionKind: nodeConnectionKind(node),
+        runtimeKind: nodeRuntimeKind(node),
+        host: ssh?.host ?? '',
+        port: String(ssh?.port ?? 22),
+        username: ssh?.username ?? '',
+        authKind: ssh?.auth.kind ?? 'password',
         password: '',
         privateKey: '',
         passphrase: '',
-        keyPath: node.ssh?.auth.keyPath ?? '',
-        dockerImage: node.docker?.image ?? '',
-        dockerCpus: node.docker?.resources?.cpus != null ? String(node.docker?.resources?.cpus) : '',
-        dockerMemory: node.docker?.resources?.memoryMB != null ? String(node.docker?.resources?.memoryMB) : '',
+        keyPath: ssh?.auth.keyPath ?? '',
+        dockerImage: docker?.image ?? '',
+        dockerCpus: docker?.resources?.cpus != null ? String(docker?.resources?.cpus) : '',
+        dockerMemory: docker?.resources?.memoryMB != null ? String(docker?.resources?.memoryMB) : '',
+        autoRestart: docker?.restart !== undefined && docker.restart !== 'no',
       })
     },
     [nodes],
@@ -218,7 +238,7 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
   const importSshConfig = useCallback((entry: SshConfigEntryView) => {
     setForm((f) => ({
       ...f,
-      type: 'remote-ssh',
+      connectionKind: 'ssh',
       host: entry.host,
       port: String(entry.port),
       username: entry.username,
@@ -237,36 +257,7 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
     }
     setBusy(true)
     try {
-      const isRemote = form.type === 'remote-ssh' || form.type === 'remote-docker'
-      const isDocker = form.type === 'local-docker' || form.type === 'remote-docker'
-      const payload: Record<string, unknown> = {
-        name: form.name.trim(),
-        type: form.type,
-        ssh: isRemote
-          ? {
-              host: form.host.trim(),
-              port: Number(form.port) || 22,
-              username: form.username.trim(),
-              auth: { kind: form.authKind, ...(form.keyPath.trim() ? { keyPath: form.keyPath.trim() } : {}) },
-            }
-          : undefined,
-        secrets: isRemote
-          ? {
-              ...(form.password ? { password: form.password } : {}),
-              ...(form.privateKey ? { privateKey: form.privateKey } : {}),
-              ...(form.passphrase ? { passphrase: form.passphrase } : {}),
-            }
-          : undefined,
-        docker: isDocker
-          ? {
-              mode: 'managed' as const,
-              ...(form.dockerImage.trim() ? { image: form.dockerImage.trim() } : {}),
-              ...(form.dockerCpus ? { resources: { cpus: Number(form.dockerCpus) || undefined } } : {}),
-              ...(form.dockerMemory ? { resources: { memoryMB: Number(form.dockerMemory) || undefined } } : {}),
-              ...(form.dockerCpus && form.dockerMemory ? { resources: { cpus: Number(form.dockerCpus) || undefined, memoryMB: Number(form.dockerMemory) || undefined } } : {}),
-            }
-          : undefined,
-      }
+      const payload = buildNodePayload(form)
       const url = selectedId === 'new' ? '/api/dshb/nodes' : `/api/dshb/nodes/${selectedId}`
       const res = await fetch(url, {
         method: selectedId === 'new' ? 'POST' : 'PATCH',
@@ -310,13 +301,13 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
   }, [selectedId, flash, reload])
 
   const test = useCallback(async () => {
-    if (form.type === 'local-host') {
+    if (form.connectionKind === 'local' && form.runtimeKind === 'host') {
       flash({ kind: 'error', text: '本地节点无需测试连接' })
       return
     }
-    const isRemote = form.type === 'remote-ssh' || form.type === 'remote-docker'
+    const isRemote = form.connectionKind === 'ssh'
     if (isRemote && !form.host.trim()) {
-      flash({ kind: 'error', text: '请填写主机地址' })
+      flash({ kind: 'error', text: '请填写宿主机地址' })
       return
     }
     setTesting(true)
@@ -439,7 +430,7 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
                   background: n.status?.reachable === true ? 'var(--dsw-alias-state-success-primary)' : n.status?.reachable === false ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-dimmed)',
                 }}
               />
-              {n.type === 'local-host' ? '默认环境（本地）' : n.type === 'remote-ssh' ? '远程 SSH' : n.type === 'local-docker' ? '本地 Docker' : n.type === 'remote-docker' ? '远程 Docker' : n.type}
+              {nodeKindLabel(n)}
               <span style={{ marginLeft: 4, color: n.status?.reachable === true ? 'var(--dsw-alias-state-success-primary)' : n.status?.reachable === false ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-dimmed)' }}>
                 {n.status?.reachable === true ? '在线' : n.status?.reachable === false ? '离线' : '未知'}
               </span>
@@ -474,7 +465,7 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
         <div role="note" style={{ padding: '10px 12px', marginBottom: 12, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)' }}>
           <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>节点与会话同步</div>
           <div style={{ fontSize: 12, lineHeight: 1.45, opacity: 0.72 }}>
-            通过 SSH 在 DSHB 实例间同步远端节点配置，支持单向拉取和双向同步；也可选择同步已映射工作区的会话与附件。首次连接需确认 SSH 主机指纹。
+            通过 SSH 在安装了本插件的DSH实例间同步远端节点配置，支持单向拉取和双向同步，也可选择同步工作区的会话记录。
           </div>
         </div>
         <SyncPeersSection />
@@ -506,21 +497,65 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
             节点名称
             <input style={inputStyle} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="例如：构建机" />
           </label>
-          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
-            节点类型
-            <select style={inputStyle} value={form.type} onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as FormState['type'] }))}>
-              <option value="remote-ssh">远程 SSH 宿主机</option>
-              <option value="remote-docker">远程 Docker（SSH 通道）</option>
-              <option value="local-host">默认环境（本地）</option>
-              <option value="local-docker">本地 Docker 容器</option>
-            </select>
-          </label>
+          <div className="dshb-form-row" style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, flex: 1, minWidth: 0 }}>
+              <span>节点位置</span>
+              <div role="group" aria-label="节点位置" style={segmentedControlStyle}>
+                <button
+                  type="button"
+                  aria-pressed={form.connectionKind === 'local'}
+                  disabled={selectedId === 'local'}
+                  onClick={() => setForm((f) => ({ ...f, connectionKind: 'local' }))}
+                  style={segmentButtonStyle(form.connectionKind === 'local', selectedId === 'local')}
+                >
+                  本地
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={form.connectionKind === 'ssh'}
+                  disabled={selectedId === 'local'}
+                  onClick={() => setForm((f) => ({ ...f, connectionKind: 'ssh' }))}
+                  style={segmentButtonStyle(form.connectionKind === 'ssh', selectedId === 'local')}
+                >
+                  远程
+                </button>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, flex: 1, minWidth: 0 }}>
+              <span>运行环境</span>
+              <div role="group" aria-label="运行环境" style={segmentedControlStyle}>
+                <button
+                  type="button"
+                  aria-pressed={form.runtimeKind === 'host'}
+                  disabled={selectedId === 'local'}
+                  onClick={() => setForm((f) => ({ ...f, runtimeKind: 'host' }))}
+                  style={segmentButtonStyle(form.runtimeKind === 'host', selectedId === 'local')}
+                >
+                  宿主机
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={form.runtimeKind === 'docker'}
+                  disabled={selectedId === 'local'}
+                  onClick={() => setForm((f) => ({ ...f, runtimeKind: 'docker' }))}
+                  style={segmentButtonStyle(form.runtimeKind === 'docker', selectedId === 'local')}
+                >
+                  Docker 容器
+                </button>
+              </div>
+              {form.runtimeKind === 'docker' && (
+                <div role="note" style={{ fontSize: 11, lineHeight: 1.45, color: 'var(--dsw-alias-label-secondary, var(--dsw-alias-label-tertiary))' }}>
+                  宿主机上的 docker 环境需要提前备好，本应用承担容器的创建、启动、停止等操作。
+                </div>
+              )}
+            </div>
+          </div>
 
-          {(form.type === 'remote-ssh' || form.type === 'remote-docker') && (
+          {form.connectionKind === 'ssh' && (
             <>
               <div className="dshb-form-row" style={{ display: 'flex', gap: 10 }}>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, flex: 1, minWidth: 0 }}>
-                  主机地址
+                  宿主机地址
                   <input style={inputStyle} value={form.host} onChange={(e) => setForm((f) => ({ ...f, host: e.target.value }))} placeholder="192.168.1.10" />
                 </label>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, width: 90 }}>
@@ -565,7 +600,7 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
             </>
           )}
 
-          {(form.type === 'local-docker' || form.type === 'remote-docker') && (
+          {form.runtimeKind === 'docker' && (
             <>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
                 镜像地址
@@ -581,6 +616,21 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
                   <input style={inputStyle} value={form.dockerMemory} onChange={(e) => setForm((f) => ({ ...f, dockerMemory: e.target.value }))} placeholder="512" />
                 </label>
               </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span style={{ fontSize: 13 }}>自动重启</span>
+                  <span style={{ fontSize: 12, opacity: 0.65 }}>使用 Docker restart=always</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={form.autoRestart}
+                  onClick={() => setForm((f) => ({ ...f, autoRestart: !f.autoRestart }))}
+                  style={{ position: 'relative', width: 38, height: 22, flexShrink: 0, padding: 0, border: 'none', borderRadius: 11, cursor: 'pointer', background: form.autoRestart ? 'var(--dsw-alias-button-primary-fill)' : 'var(--dsw-alias-border-l2)' }}
+                >
+                  <span style={{ position: 'absolute', top: 3, left: 3, width: 16, height: 16, borderRadius: 8, background: 'var(--dsw-alias-label-primary-foreground)', transform: form.autoRestart ? 'translateX(16px)' : 'translateX(0)' }} />
+                </button>
+              </div>
             </>
           )}
 
@@ -592,12 +642,12 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
             <button type="button" onClick={() => void save()} disabled={busy} style={primaryButtonStyle}>
               {selectedId === 'new' ? '创建节点' : '保存'}
             </button>
-            {(form.type === 'remote-ssh' || form.type === 'remote-docker' || (selectedId !== 'new' && form.type === 'local-docker')) && (
+            {(form.connectionKind === 'ssh' || (selectedId !== 'new' && form.runtimeKind === 'docker')) && (
               <button type="button" onClick={() => void test()} disabled={busy || testing} style={secondaryButtonStyle}>
                 {testing ? '测试中…' : '测试连接'}
               </button>
             )}
-            {selectedId !== 'new' && (form.type === 'local-docker' || form.type === 'remote-docker') && (
+            {selectedId !== 'new' && form.runtimeKind === 'docker' && (
               <>
                 <button type="button" onClick={() => void dockerAction('provision')} disabled={busy || dockerBusy} style={primaryButtonStyle}>
                   {dockerBusy ? '操作中…' : '拉起容器'}
@@ -729,6 +779,12 @@ export function apply(ctx: ClientContext): void {
       sub.slots.inject('sidebar.workspaces.directoryFlow', () =>
         sub.slots.register({ name: 'sidebar.workspaces.directoryFlow', priority: -10 }, DirectoryFlowOccupant),
       )
+      try {
+        const pickerSlot = 'workspace.picker.directoryFlow' as 'sidebar.workspaces.directoryFlow'
+        sub.slots.inject(pickerSlot, () =>
+          sub.slots.register({ name: pickerSlot, priority: -10 }, DirectoryFlowOccupant),
+        )
+      } catch {}
       installRemoteSessionEntry(sub)
       installRemoteWorkspacesSection(sub)
       installRemoteCatalogEntry(sub)
