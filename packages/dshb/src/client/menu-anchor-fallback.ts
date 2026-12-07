@@ -2,6 +2,7 @@ import { MOBILE_QUERY } from './mobile-layout.js'
 import { computeMenuPosition, shouldForceMenuPosition, type MenuAlign, type MenuRect, type MenuSide } from './menu-position.js'
 
 const POSITIONED_ATTRIBUTE = 'data-dshb-menu-positioned'
+const HOVER_CARD_POSITIONED_ATTRIBUTE = 'data-dshb-hover-card-positioned'
 
 function supportsAnchorPositioning(): boolean {
   return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
@@ -22,6 +23,11 @@ function setStyleIfChanged(element: HTMLElement, property: string, value: string
 
 export function installMenuAnchorFallback(): () => void {
   const anchorPositioningSupported = supportsAnchorPositioning()
+  const hoverCardStyle = anchorPositioningSupported ? undefined : document.createElement('style')
+  if (hoverCardStyle) {
+    hoverCardStyle.textContent = '[class*="_compact"][style*="position-anchor"]{inset:auto!important;height:fit-content!important;max-height:calc(100vh - 16px)!important;overflow:auto!important}'
+    document.head.appendChild(hoverCardStyle)
+  }
   const mobile = window.matchMedia(MOBILE_QUERY)
   const anchors = new WeakMap<HTMLElement, HTMLElement>()
   const resizeObserver = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => schedule())
@@ -76,12 +82,40 @@ export function installMenuAnchorFallback(): () => void {
     menu.setAttribute(POSITIONED_ATTRIBUTE, '')
   }
 
+  const positionHoverCard = (card: HTMLElement): void => {
+    const anchor = findAnchor(card, 'right')
+    if (!anchor) return
+    setStyleIfChanged(card, 'position', 'fixed')
+    setStyleIfChanged(card, 'inset', 'auto')
+    setStyleIfChanged(card, 'height', 'fit-content')
+    setStyleIfChanged(card, 'max-height', `${Math.max(0, window.innerHeight - 16)}px`)
+    setStyleIfChanged(card, 'overflow', 'auto')
+    const position = computeMenuPosition(toRect(anchor), toRect(card), 'right', 'start', {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    })
+    setStyleIfChanged(card, 'left', `${position.left}px`)
+    setStyleIfChanged(card, 'top', `${position.top}px`)
+    setStyleIfChanged(card, 'bottom', 'auto')
+    setStyleIfChanged(card, 'right', 'auto')
+    setStyleIfChanged(card, 'position-area', 'none')
+    setStyleIfChanged(card, 'position-try-fallbacks', 'none')
+    setStyleIfChanged(card, 'align-self', 'auto')
+    setStyleIfChanged(card, 'justify-self', 'auto')
+    card.setAttribute(HOVER_CARD_POSITIONED_ATTRIBUTE, '')
+  }
+
   const positionAll = (): void => {
     for (const menu of Array.from(document.querySelectorAll<HTMLElement>('[role="menu"][data-anchor-side]'))) {
       const side = (menu.dataset.anchorSide ?? 'bottom') as MenuSide
       if (!shouldForceMenuPosition(side, anchorPositioningSupported, mobile.matches)) continue
       resizeObserver?.observe(menu)
       positionMenu(menu)
+    }
+    if (anchorPositioningSupported) return
+    for (const card of Array.from(document.querySelectorAll<HTMLElement>('[class*="_compact"][style*="position-anchor"]'))) {
+      resizeObserver?.observe(card)
+      positionHoverCard(card)
     }
   }
 
@@ -116,12 +150,29 @@ export function installMenuAnchorFallback(): () => void {
     document.removeEventListener('transitionend', schedule, true)
     document.removeEventListener('animationend', schedule, true)
     mobile.removeEventListener('change', schedule)
+    hoverCardStyle?.remove()
     for (const menu of Array.from(document.querySelectorAll<HTMLElement>(`[${POSITIONED_ATTRIBUTE}]`))) {
       menu.style.removeProperty('position')
       menu.style.removeProperty('left')
       menu.style.removeProperty('top')
       menu.style.removeProperty('position-anchor')
       menu.removeAttribute(POSITIONED_ATTRIBUTE)
+    }
+    for (const card of Array.from(document.querySelectorAll<HTMLElement>(`[${HOVER_CARD_POSITIONED_ATTRIBUTE}]`))) {
+      card.style.removeProperty('position')
+      card.style.removeProperty('inset')
+      card.style.removeProperty('height')
+      card.style.removeProperty('max-height')
+      card.style.removeProperty('overflow')
+      card.style.removeProperty('left')
+      card.style.removeProperty('top')
+      card.style.removeProperty('bottom')
+      card.style.removeProperty('right')
+      card.style.removeProperty('position-area')
+      card.style.removeProperty('position-try-fallbacks')
+      card.style.removeProperty('align-self')
+      card.style.removeProperty('justify-self')
+      card.removeAttribute(HOVER_CARD_POSITIONED_ATTRIBUTE)
     }
   }
 }
