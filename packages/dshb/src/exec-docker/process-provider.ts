@@ -1,3 +1,4 @@
+import { PassThrough } from 'node:stream'
 import type { DockerBackend } from './docker-backend.js'
 import type { ShellExecRequest, ShellExecSpec, ShellProcess, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import { SubprocessExecutableNotFoundError, type CollectedOutput, type SubprocessHandle, type SubprocessOutcome, type SubprocessSpawnSpec, type SubprocessTerminalEnvironment, type SubprocessTerminalHandle, type SubprocessTerminalSpawnSpec } from '@deepseek-ai/dsh-subprocess'
@@ -44,6 +45,35 @@ export class DockerShellExecutor {
   }
 }
 
+function normalizeDockerArgv(argv: readonly string[]): string[] {
+  const next = [...argv]
+  const executable = next[0]
+  if (typeof executable === 'string' && executable.startsWith('/')) {
+    if (executable.endsWith('/rg')) next[0] = 'rg'
+    else if (executable.endsWith('/git')) next[0] = 'git'
+    else next[0] = executable.slice(executable.lastIndexOf('/') + 1)
+  }
+  return next
+}
+
+function normalizeDockerEnv(env: Readonly<Record<string, string | undefined>> = {}): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== undefined && value !== 'undefined') result[key] = value
+  }
+  return result
+}
+
+function createCollectedReader(getBuffer: () => Buffer) {
+  return {
+    readFrom(fromByte: number) {
+      const buffer = getBuffer()
+      const offset = Math.max(0, Math.min(fromByte, buffer.byteLength))
+      return { text: buffer.subarray(offset).toString('utf8'), nextOffset: buffer.byteLength, lossy: false }
+    },
+  }
+}
+
 export class DockerSubprocessRuntime {
   constructor(private readonly client: DockerBackend) {}
 
@@ -66,15 +96,45 @@ export class DockerSubprocessRuntime {
   }
 
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
-    const promise = this.client.exec(spec.argv as string[], spec.cwd, (spec.env ?? {}) as Record<string, string>)
+    const stdout = new PassThrough()
+    const stderr = new PassThrough()
+    let stdoutBuffer = Buffer.alloc(0)
+    let stderrBuffer = Buffer.alloc(0)
+    const promise = this.client.exec(normalizeDockerArgv(spec.argv), spec.cwd, normalizeDockerEnv(spec.env))
+    const done = (async () => {
+      try {
+        const result = await promise
+        stdoutBuffer = Buffer.concat([stdoutBuffer, Buffer.from(result.stdout)])
+        stderrBuffer = Buffer.concat([stderrBuffer, Buffer.from(result.stderr)])
+        stdout.end(Buffer.from(result.stdout))
+        stderr.end(Buffer.from(result.stderr))
+        return { exitCode: result.code, signal: null as NodeJS.Signals | null }
+      } catch (error) {
+        stdout.destroy(error instanceof Error ? error : new Error(String(error)))
+        stderr.destroy(error instanceof Error ? error : new Error(String(error)))
+        throw error
+      }
+    })()
     const handle: SubprocessHandle = {
-      pid: -1,
-      done: promise.then((r) => ({ exitCode: r.code, signal: null as NodeJS.Signals | null })),
-      kill: () => {
-        void promise
+      stdin: undefined,
+      stdout,
+      stderr,
+      control: undefined,
+      collected: {
+        stdout: createCollectedReader(() => stdoutBuffer),
+        stderr: createCollectedReader(() => stderrBuffer),
       },
-    } as unknown as SubprocessHandle
-    return handle
+      done,
+      terminate: () => {
+        stdout.destroy()
+        stderr.destroy()
+      },
+      waitForExit: async () => {
+        await done.catch(() => {})
+        return true
+      },
+    }
+    return handle as unknown as SubprocessHandle
   }
 
   async spawnTerminal(spec: SubprocessTerminalSpawnSpec): Promise<SubprocessTerminalHandle> {

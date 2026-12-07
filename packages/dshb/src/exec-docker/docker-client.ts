@@ -119,7 +119,9 @@ export class DockerClient implements DockerBackend {
       AttachStdin: stdinData !== undefined,
       Tty: false,
       WorkingDir: cwd,
-      Env: Object.entries(env).map(([k, v]) => `${k}=${v}`),
+      Env: Object.entries(env)
+        .filter(([, v]) => v !== undefined && v !== 'undefined')
+        .map(([k, v]) => `${k}=${v}`),
       Cmd: argv,
     })
     if (createRes.statusCode !== 201) {
@@ -261,7 +263,9 @@ export class DockerClient implements DockerBackend {
   }
 
   async pty(argv: string[], cwd: string, cols: number, rows: number, env: Record<string, string> = {}, terminalType = 'xterm-256color'): Promise<{ stream: NodeJS.ReadWriteStream; resize: (c: number, r: number) => void; kill: () => void }> {
-    const environment = Object.entries(env).map(([key, value]) => `${key}=${value}`)
+    const environment = Object.entries(env)
+      .filter(([, value]) => value !== undefined && value !== 'undefined')
+      .map(([key, value]) => `${key}=${value}`)
     if (!environment.some((entry) => entry.startsWith('TERM='))) environment.push(`TERM=${terminalType}`)
     const createRes = await dockerRequest('POST', `/containers/${this.containerId}/exec`, {
       AttachStdout: true,

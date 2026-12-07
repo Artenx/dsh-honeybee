@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { HostCommandRunner } from '../../src/exec-docker/docker-backend.js'
-import { provisionContainer, removeManagedContainers } from '../../src/exec-docker/provision.js'
+import { ensureContainerTools, provisionContainer, removeManagedContainers } from '../../src/exec-docker/provision.js'
 
 describe('Docker container provisioning cleanup', () => {
   it('clears a stale same-name container and retries docker run', async () => {
@@ -64,6 +64,7 @@ describe('Docker container provisioning cleanup', () => {
           return { code: 0, stdout: 'container-id\ttrue\tlocal/image:tag\t500000000\t134217728\tno', stderr: '' }
         }
         if (argv[1] === 'update') return { code: 0, stdout: 'container-id', stderr: '' }
+        if (argv[1] === 'exec') return { code: 0, stdout: '', stderr: '' }
         return { code: 1, stdout: '', stderr: 'unexpected command' }
       }),
     }
@@ -88,7 +89,7 @@ describe('Docker container provisioning cleanup', () => {
       'always',
       'dshb-node',
     ])
-    expect(runner.run).toHaveBeenCalledTimes(2)
+    expect(runner.run).toHaveBeenCalledTimes(3)
   })
 
   it('treats missing containers as already cleaned during node deletion', async () => {
@@ -99,5 +100,35 @@ describe('Docker container provisioning cleanup', () => {
     await expect(removeManagedContainers(runner, 'node-id', 'container-id')).resolves.toBeUndefined()
     expect(runner.run).toHaveBeenCalledWith(['docker', 'rm', '-f', 'container-id'])
     expect(runner.run).toHaveBeenCalledWith(['docker', 'rm', '-f', 'dshb-node-id'])
+  })
+})
+
+describe('ensureContainerTools', () => {
+  it('skips install when rg and git already exist', async () => {
+    const runner: HostCommandRunner = {
+      run: vi.fn(async () => ({ code: 0, stdout: '/usr/bin/rg\n/usr/bin/git', stderr: '' })),
+    }
+    await expect(ensureContainerTools(runner, 'container-id')).resolves.toBe(true)
+    expect(runner.run).toHaveBeenCalledTimes(1)
+    expect(runner.run).toHaveBeenCalledWith(['docker', 'exec', 'container-id', 'sh', '-c', expect.stringContaining('command -v rg')])
+  })
+
+  it('installs via detected package manager when tools are missing', async () => {
+    const runner: HostCommandRunner = {
+      run: vi.fn(async (argv: string[]) => {
+        if (argv[1] === 'exec' && argv[5]?.includes('command -v rg')) return { code: 1, stdout: '', stderr: '' }
+        if (argv[1] === 'exec') return { code: 0, stdout: '', stderr: '' }
+        return { code: 1, stdout: '', stderr: 'unexpected' }
+      }),
+    }
+    await expect(ensureContainerTools(runner, 'container-id')).resolves.toBe(true)
+    expect(runner.run).toHaveBeenCalledWith(['docker', 'exec', 'container-id', 'sh', '-c', expect.stringContaining('apt-get update')])
+  })
+
+  it('resolves false without throwing when install fails', async () => {
+    const runner: HostCommandRunner = {
+      run: vi.fn(async () => ({ code: 1, stdout: '', stderr: 'no network' })),
+    }
+    await expect(ensureContainerTools(runner, 'container-id')).resolves.toBe(false)
   })
 })

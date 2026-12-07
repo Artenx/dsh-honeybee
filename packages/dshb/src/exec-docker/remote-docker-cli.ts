@@ -12,7 +12,10 @@ export class RemoteDockerCli implements DockerBackend {
   ) {}
 
   async exec(argv: string[], cwd: string, env: Record<string, string> = {}, stdinData?: Buffer): Promise<{ code: number; stdout: string; stderr: string }> {
-    const envFlags = Object.entries(env).map(([k, v]) => ['-e', `${k}=${v}`]).flat()
+    const envFlags = Object.entries(env)
+      .filter(([, value]) => value !== undefined && value !== 'undefined')
+      .map(([key, value]) => ['-e', `${key}=${value}`])
+      .flat()
     return this.ssh.exec(['docker', 'exec', '-w', cwd, ...envFlags, this.containerId, ...argv], '/', {}, stdinData)
   }
 
@@ -101,7 +104,10 @@ export class RemoteDockerCli implements DockerBackend {
   }
 
   async pty(argv: string[], cwd: string, cols: number, rows: number, env: Record<string, string> = {}, terminalType = 'xterm-256color'): Promise<{ stream: NodeJS.ReadWriteStream; resize: (c: number, r: number) => void; kill: () => void }> {
-    const envFlags = Object.entries(env).map(([key, value]) => ['-e', `${key}=${value}`]).flat()
+    const envFlags = Object.entries(env)
+      .filter(([, value]) => value !== undefined && value !== 'undefined')
+      .map(([key, value]) => ['-e', `${key}=${value}`])
+      .flat()
     const pty = await this.ssh.pty(
       ['docker', 'exec', '-it', '-w', cwd, ...envFlags, this.containerId, ...argv],
       '/',

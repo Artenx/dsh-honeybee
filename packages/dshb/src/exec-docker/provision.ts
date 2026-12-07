@@ -53,6 +53,41 @@ export async function removeManagedContainers(
   for (const target of targets) await removeContainer(runner, target)
 }
 
+const TOOLS_BOOTSTRAP_TIMEOUT_MS = 90_000
+
+const TOOLS_BOOTSTRAP_SCRIPT = [
+  'export DEBIAN_FRONTEND=noninteractive',
+  'if command -v apt-get >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq ripgrep git',
+  'elif command -v apk >/dev/null 2>&1; then apk add --no-cache ripgrep git',
+  'elif command -v dnf >/dev/null 2>&1; then dnf install -y ripgrep git',
+  'elif command -v yum >/dev/null 2>&1; then yum install -y ripgrep git',
+  'else exit 127',
+  'fi',
+].join('; ')
+
+/**
+ * 容器内最好努力安装 rg/git：上游工具层依赖 ripgrep 与 git，但多数基础镜像
+ * 不自带。已具备则直接返回；缺失时按发行版包管理器安装，失败或超时都不阻塞
+ * 容器就绪，仅影响搜索/git 工具可用性。
+ */
+export async function ensureContainerTools(
+  runner: HostCommandRunner,
+  containerId: string,
+  onStage?: (stage: ProvisionStage, detail?: string) => void,
+): Promise<boolean> {
+  const probe = await runner.run(['docker', 'exec', containerId, 'sh', '-c', 'command -v rg >/dev/null 2>&1 && command -v git >/dev/null 2>&1'])
+  if (probe.code === 0) return true
+  onStage?.('wait', '正在容器内安装 ripgrep 与 git')
+  const install = await Promise.race([
+    runner.run(['docker', 'exec', containerId, 'sh', '-c', TOOLS_BOOTSTRAP_SCRIPT]),
+    new Promise<{ code: number; stdout: string; stderr: string }>((resolve) => {
+      const timer = setTimeout(() => resolve({ code: 124, stdout: '', stderr: 'timeout' }), TOOLS_BOOTSTRAP_TIMEOUT_MS)
+      if (typeof timer.unref === 'function') timer.unref()
+    }),
+  ])
+  return install.code === 0
+}
+
 export async function provisionContainer(
   runner: HostCommandRunner,
   config: ProvisionConfig,
@@ -105,11 +140,13 @@ export async function provisionContainer(
         if (update.code !== 0) throw new Error(`容器配置更新失败: ${update.stderr.trim() || update.stdout.trim()}`)
       }
       if (running === 'true') {
+        await ensureContainerTools(runner, containerId ?? name, onStage)
         onStage?.('ready', `容器 ${name} 已在运行`)
         return { containerId: containerId ?? name, name }
       }
       const startResult = await runner.run(['docker', 'start', name])
       if (startResult.code === 0) {
+        await ensureContainerTools(runner, containerId ?? name, onStage)
         onStage?.('ready', `容器 ${name} 已重新启动`)
         return { containerId: containerId ?? name, name }
       }
@@ -134,6 +171,7 @@ export async function provisionContainer(
   while (Date.now() < deadline) {
     const inspect = await runner.run(['docker', 'inspect', '--format', '{{.State.Running}}', containerId])
     if (inspect.stdout.trim() === 'true') {
+      await ensureContainerTools(runner, containerId, onStage)
       onStage?.('ready', `容器 ${name} 就绪`)
       return { containerId, name }
     }
