@@ -183,6 +183,7 @@ export function registerWorkspaceInstructionMenu(ctx: ClientContext): void {
     btn.type = 'button'
     btn.setAttribute('role', 'menuitem')
     btn.setAttribute(MENU_ITEM_FLAG, '1')
+    btn.dataset.dshbInstrTitle = workspaceTitle
     if (refItem instanceof HTMLElement) {
       btn.className = refItem.className || ''
       btn.style.cssText = refItem.style.cssText
@@ -212,8 +213,9 @@ export function registerWorkspaceInstructionMenu(ctx: ClientContext): void {
     btn.addEventListener('click', (e) => {
       e.stopPropagation()
       e.preventDefault()
-      const ws = resolveWorkspaceByTitle(workspaceTitle)
-      mountInstructionDialog(ws?.workspaceId ?? '', workspaceTitle)
+      const title = btn.dataset.dshbInstrTitle || activeWorkspaceTitle || workspaceTitle
+      const ws = resolveWorkspaceByTitle(title)
+      mountInstructionDialog(ws?.workspaceId ?? '', title)
     })
 
     refItem.parentElement?.insertBefore(btn, refItem.nextSibling)
@@ -225,13 +227,12 @@ export function registerWorkspaceInstructionMenu(ctx: ClientContext): void {
       const rowEl = row as HTMLElement
       if (rowEl.getAttribute(ROW_INJECT_FLAG)) continue
       rowEl.setAttribute(ROW_INJECT_FLAG, '1')
-      const iconBtns = rowEl.querySelectorAll('button[class*="iconButton"]')
-      for (const btn of Array.from(iconBtns)) {
+      const actionBtns = rowEl.querySelectorAll('button')
+      for (const btn of Array.from(actionBtns)) {
         const label = btn.getAttribute('aria-label') ?? ''
         if (label.includes('操作') || label.toLowerCase().includes('actions')) {
           btn.addEventListener('click', () => {
-            const isMenuOpen = rowEl.className.includes('menuOpen')
-            activeWorkspaceTitle = isMenuOpen ? '' : (getRowTitle(rowEl) ?? '')
+            activeWorkspaceTitle = getRowTitle(rowEl) ?? ''
           })
         }
       }
@@ -240,17 +241,19 @@ export function registerWorkspaceInstructionMenu(ctx: ClientContext): void {
     const menuItems = document.querySelectorAll('[role="menuitem"]')
     for (const item of Array.from(menuItems)) {
       const text = item.textContent ?? ''
-      if (text.includes('删除') || text.includes('Delete') || text.includes('重命名') || text.includes('Rename')) {
-        const container = item.closest('[role="menu"]') ?? item.parentElement
-        if (container instanceof HTMLElement && !container.getAttribute(MENU_INJECT_FLAG)) {
-          const row = findWorkspaceRow(container)
-          // Newer DSH renders workspace menus in a portal under document.body.
-          const title = row ? getRowTitle(row) : activeWorkspaceTitle
-          if (!title) continue
-          injectMenuItem(container, title)
-          activeWorkspaceTitle = ''
-        }
+      if (!text.includes('删除工作区') && !text.includes('Delete workspace')) continue
+      const container = item.closest('[role="menu"]') ?? item.parentElement
+      if (!(container instanceof HTMLElement)) continue
+      const row = findWorkspaceRow(container)
+      // Newer DSH renders workspace menus in a portal under document.body.
+      const title = row ? getRowTitle(row) : activeWorkspaceTitle
+      if (!title) continue
+      if (container.getAttribute(MENU_INJECT_FLAG)) {
+        const injected = container.querySelector(`[${MENU_ITEM_FLAG}]`)
+        if (injected instanceof HTMLElement) injected.dataset.dshbInstrTitle = title
+        continue
       }
+      injectMenuItem(container, title)
     }
   }
 

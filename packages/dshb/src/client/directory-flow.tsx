@@ -1,7 +1,7 @@
 import type { DirectoryFlowOwnerProps } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { CSSProperties, ReactElement } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 interface NodeProfileView {
   id: string
@@ -100,6 +100,16 @@ export function DirectoryFlowOccupant(props: DirectoryFlowOwnerProps): ReactElem
   const [newDirName, setNewDirName] = useState('')
   const [pendingInstruction, setPendingInstruction] = useState<string | undefined>(undefined)
   const [instructionDialogOpen, setInstructionDialogOpen] = useState(false)
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!props.open) return
+    const dialog = dialogRef.current
+    if (!dialog) return
+    const stopSidebarWheelHandoff = (event: WheelEvent) => event.stopPropagation()
+    dialog.addEventListener('wheel', stopSidebarWheelHandoff)
+    return () => dialog.removeEventListener('wheel', stopSidebarWheelHandoff)
+  }, [props.open])
 
   useEffect(() => {
     if (!props.open) return
@@ -208,7 +218,7 @@ export function DirectoryFlowOccupant(props: DirectoryFlowOwnerProps): ReactElem
 
   return (
     <div style={overlayStyle} role="dialog" aria-label="添加工作区">
-      <div style={dialogStyle}>
+      <div ref={dialogRef} style={dialogStyle} onWheel={(event) => event.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <h2 style={{ margin: 0, fontSize: 16, color: 'var(--dsw-alias-label-primary)' }}>添加工作区</h2>
           <button type="button" onClick={props.onCancel} style={secondaryButtonStyle}>

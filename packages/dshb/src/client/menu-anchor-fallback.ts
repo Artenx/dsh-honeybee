@@ -33,7 +33,7 @@ export function installMenuAnchorFallback(): () => void {
   const anchorPositioningSupported = supportsAnchorPositioning() && !isSafariBrowser()
   const hoverCardStyle = anchorPositioningSupported ? undefined : document.createElement('style')
   if (hoverCardStyle) {
-    hoverCardStyle.textContent = '[class*="_compact"][style*="position-anchor"]{inset:auto!important;height:fit-content!important;max-height:calc(100vh - 16px)!important;overflow:auto!important}[data-model-menu]{right:auto!important;bottom:auto!important}'
+    hoverCardStyle.textContent = '[class*="_compact"][class*="_card"]:not([data-dshb-hover-card-positioned]){visibility:hidden!important}[data-model-menu]{right:auto!important;bottom:auto!important}'
     document.head.appendChild(hoverCardStyle)
   }
   const mobile = window.matchMedia(MOBILE_QUERY)
@@ -161,7 +161,10 @@ export function installMenuAnchorFallback(): () => void {
     const anchor = findHoverCardAnchor(card)
     if (!anchor) return
     setStyleIfChanged(card, 'position', 'fixed')
-    setStyleIfChanged(card, 'inset', 'auto')
+    setStyleIfChanged(card, 'top', '0px')
+    setStyleIfChanged(card, 'left', '0px')
+    setStyleIfChanged(card, 'right', 'auto')
+    setStyleIfChanged(card, 'bottom', 'auto')
     setStyleIfChanged(card, 'height', 'fit-content')
     setStyleIfChanged(card, 'max-height', `${Math.max(0, window.innerHeight - 16)}px`)
     setStyleIfChanged(card, 'overflow', 'auto')
@@ -173,10 +176,13 @@ export function installMenuAnchorFallback(): () => void {
     setStyleIfChanged(card, 'top', `${position.top}px`)
     setStyleIfChanged(card, 'bottom', 'auto')
     setStyleIfChanged(card, 'right', 'auto')
+    setStyleIfChanged(card, 'position-anchor', 'none')
     setStyleIfChanged(card, 'position-area', 'none')
     setStyleIfChanged(card, 'position-try-fallbacks', 'none')
     setStyleIfChanged(card, 'align-self', 'auto')
     setStyleIfChanged(card, 'justify-self', 'auto')
+    setStyleIfChanged(card, 'place-self', 'auto')
+    setStyleIfChanged(card, 'margin', '0')
     card.setAttribute(HOVER_CARD_POSITIONED_ATTRIBUTE, '')
   }
 
