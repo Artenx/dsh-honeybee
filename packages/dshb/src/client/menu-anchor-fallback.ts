@@ -9,7 +9,14 @@ function supportsAnchorPositioning(): boolean {
   return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
     CSS.supports('anchor-name: --dshb-test') &&
     CSS.supports('position-anchor: --dshb-test') &&
-    CSS.supports('top: anchor(top)')
+    CSS.supports('top: anchor(top)') &&
+    CSS.supports('position-area', 'inline-end span-block-end') &&
+    CSS.supports('position-try-fallbacks', 'flip-inline')
+}
+
+function isSafariBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /Apple/.test(navigator.vendor) && !/Chrome|Chromium|Edg|OPR/.test(navigator.userAgent)
 }
 
 function toRect(element: Element): MenuRect {
@@ -23,7 +30,7 @@ function setStyleIfChanged(element: HTMLElement, property: string, value: string
 }
 
 export function installMenuAnchorFallback(): () => void {
-  const anchorPositioningSupported = supportsAnchorPositioning()
+  const anchorPositioningSupported = supportsAnchorPositioning() && !isSafariBrowser()
   const hoverCardStyle = anchorPositioningSupported ? undefined : document.createElement('style')
   if (hoverCardStyle) {
     hoverCardStyle.textContent = '[class*="_compact"][style*="position-anchor"]{inset:auto!important;height:fit-content!important;max-height:calc(100vh - 16px)!important;overflow:auto!important}[data-model-menu]{right:auto!important;bottom:auto!important}'
@@ -31,6 +38,10 @@ export function installMenuAnchorFallback(): () => void {
   }
   const mobile = window.matchMedia(MOBILE_QUERY)
   const anchors = new WeakMap<HTMLElement, HTMLElement>()
+  let lastPointerTarget: HTMLElement | undefined
+  const rememberPointerTarget = (event: Event): void => {
+    if (event.target instanceof HTMLElement) lastPointerTarget = event.target
+  }
   const resizeObserver = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => schedule())
   let raf = 0
 
@@ -57,6 +68,32 @@ export function installMenuAnchorFallback(): () => void {
     const trigger = findFallbackTrigger(side)
     if (trigger) anchors.set(menu, trigger)
     return trigger
+  }
+
+  const findHoverCardAnchor = (card: HTMLElement): HTMLElement | undefined => {
+    const name = card.style.getPropertyValue('position-anchor').trim()
+    const cached = anchors.get(card)
+    if (cached?.isConnected && (!name || cached.style.getPropertyValue('anchor-name').trim() === name)) return cached
+    if (name) {
+      for (const element of Array.from(document.querySelectorAll<HTMLElement>('[style]'))) {
+        if (element.style.getPropertyValue('anchor-name').trim() !== name) continue
+        anchors.set(card, element)
+        return element
+      }
+    }
+    const candidates: HTMLElement[] = []
+    if (lastPointerTarget) candidates.push(lastPointerTarget)
+    candidates.push(...Array.from(document.querySelectorAll<HTMLElement>(':hover')))
+    if (document.activeElement instanceof HTMLElement) candidates.push(document.activeElement)
+    for (const candidate of candidates) {
+      for (let element: HTMLElement | null = candidate; element && element !== document.body; element = element.parentElement) {
+        if (element.tagName === 'SPAN' && element.className.includes('_root') && getComputedStyle(element).position === 'relative') {
+          anchors.set(card, element)
+          return element
+        }
+      }
+    }
+    return undefined
   }
 
   const findModelMenuTrigger = (menu: HTMLElement): HTMLElement | undefined => {
@@ -121,7 +158,7 @@ export function installMenuAnchorFallback(): () => void {
   }
 
   const positionHoverCard = (card: HTMLElement): void => {
-    const anchor = findAnchor(card, 'right')
+    const anchor = findHoverCardAnchor(card)
     if (!anchor) return
     setStyleIfChanged(card, 'position', 'fixed')
     setStyleIfChanged(card, 'inset', 'auto')
@@ -180,6 +217,8 @@ export function installMenuAnchorFallback(): () => void {
   window.addEventListener('resize', schedule)
   document.addEventListener('transitionend', schedule, true)
   document.addEventListener('animationend', schedule, true)
+  document.addEventListener('pointerover', rememberPointerTarget, true)
+  document.addEventListener('focusin', rememberPointerTarget, true)
   mobile.addEventListener('change', schedule)
   schedule()
 
@@ -191,6 +230,8 @@ export function installMenuAnchorFallback(): () => void {
     window.removeEventListener('resize', schedule)
     document.removeEventListener('transitionend', schedule, true)
     document.removeEventListener('animationend', schedule, true)
+    document.removeEventListener('pointerover', rememberPointerTarget, true)
+    document.removeEventListener('focusin', rememberPointerTarget, true)
     mobile.removeEventListener('change', schedule)
     hoverCardStyle?.remove()
     for (const menu of Array.from(document.querySelectorAll<HTMLElement>(`[${POSITIONED_ATTRIBUTE}]`))) {

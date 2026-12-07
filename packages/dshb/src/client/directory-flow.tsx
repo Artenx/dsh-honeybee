@@ -256,9 +256,27 @@ export function DirectoryFlowOccupant(props: DirectoryFlowOwnerProps): ReactElem
                 </>
               )}
             </div>
-            <div style={{ maxHeight: 200, overflow: 'auto', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, marginBottom: 10 }}>
+            <div
+              data-dshb-directory-list=""
+              role="list"
+              aria-label="目录列表"
+              tabIndex={0}
+              style={{
+                height: 'clamp(160px, 34dvh, 280px)',
+                overflowY: 'auto',
+                overflowX: 'hidden',
+                overscrollBehavior: 'contain',
+                WebkitOverflowScrolling: 'touch',
+                touchAction: 'pan-y',
+                scrollbarWidth: 'thin',
+                scrollbarColor: 'var(--dsw-alias-scrollbar-bg-l2) transparent',
+                border: '1px solid var(--dsw-alias-border-l2)',
+                borderRadius: 6,
+                marginBottom: 10,
+              }}
+            >
               {entries.map((e) => (
-                <div key={e.path} onClick={() => void browse(nodeId, e.path)} style={{ padding: '7px 10px', cursor: 'pointer', fontSize: 13, borderRadius: 6, color: 'var(--dsw-alias-label-primary)', display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }} onMouseEnter={(ev) => (ev.currentTarget.style.background = 'var(--dsw-alias-interactive-bg-hover)')} onMouseLeave={(ev) => (ev.currentTarget.style.background = 'transparent')}>
+                <div key={e.path} role="listitem" onClick={() => void browse(nodeId, e.path)} style={{ padding: '7px 10px', cursor: 'pointer', fontSize: 13, borderRadius: 6, color: 'var(--dsw-alias-label-primary)', display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden' }} onMouseEnter={(ev) => (ev.currentTarget.style.background = 'var(--dsw-alias-interactive-bg-hover)')} onMouseLeave={(ev) => (ev.currentTarget.style.background = 'transparent')}>
                   <span style={{ flexShrink: 0 }}>📁</span>
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.name}</span>
                 </div>
