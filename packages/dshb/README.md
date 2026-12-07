@@ -6,7 +6,7 @@ Turn DSH into an always-available, multi-device Agent workbench.
 
 Add remote machines as execution nodes to your local DSH, then work with them as if they were local — sessions, file directories, and terminals all just work. Sync data between multiple DSH instances that have this plugin installed, and when deployed on a cloud server, the Web app supports login authentication.
 
-给 DSH 加上访问远程节点的能力：支持连接远程宿主机和Docker 容器，可以基于远程节点创建工作区会话，像操作本地环境一样使用远程节点，统一路由文件、Shell 和终端操作；也支持在多个安装本插件的DSH实例间同步节点、会话和项目指令配置，远程部署DSH时支持 Web 认证，以及移动端管理界面适配优化等。
+给 DSH 加上访问远程节点的能力：支持连接远程宿主机和创建 Docker 容器，可以基于远程宿主机或容器创建工作区会话，像操作本地环境一样使用远程节点，统一路由文件、Shell 和终端操作；也支持在多个安装本插件的DSH实例间同步节点、会话和项目指令配置，远程部署DSH时支持 Web 认证，以及移动端管理界面适配优化等。
 
 ## Highlights / 核心能力
 
