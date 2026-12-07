@@ -71,6 +71,7 @@ const VALID_TYPES: NodeType[] = ['local-host', 'local-docker', 'remote-ssh', 're
 interface DockerProvisionerLike {
   provision(nodeId: string): Promise<unknown>
   status(nodeId: string): { state: string; error?: string; containerId?: string; updatedAt: string } | undefined
+  refresh?(nodeId: string): Promise<unknown>
   forget?(nodeId: string): void
 }
 
@@ -202,6 +203,7 @@ export async function registerNodeRoutes(
             nodes.map(async (n) => {
               const sync = syncViews?.get(n.id)
               const model = modelById.get(n.id)
+              if (model?.runtime.kind === 'docker') await provisioner?.refresh?.(n.id)
               return {
                 ...n,
                 ...(model ? { connection: model.connection, runtime: model.runtime } : {}),

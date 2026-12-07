@@ -24,7 +24,7 @@ export const name = 'dshb-exec-docker'
 export const inject = ['nodeRegistry', 'webServer']
 
 export interface ProvisionStatus {
-  state: 'provisioning' | 'ready' | 'failed'
+  state: 'provisioning' | 'ready' | 'failed' | 'stopped'
   error?: string
   containerId?: string
   updatedAt: string
@@ -89,6 +89,34 @@ export function apply(ctx: Context): void {
       }
     },
     status: (nodeId: string) => provisionStatuses.get(nodeId),
+    refresh: async (nodeId: string) => {
+      const nodeRegistry = ctx.get('nodeRegistry') as NodeRegistryLike | undefined
+      const node = nodeRegistry?.get(nodeId)
+      if (!node) return undefined
+      const model = normalizeNodeProfile(node)
+      if (model.runtime.kind !== 'docker') return undefined
+      const containerId = model.runtime.containerId
+      if (!containerId) return provisionStatuses.get(nodeId)
+      const runner = await resolveHostRunner(ctx, node)
+      if (!runner) {
+        const next: ProvisionStatus = { state: 'failed', error: '节点执行通道未就绪', containerId, updatedAt: new Date().toISOString() }
+        provisionStatuses.set(nodeId, next)
+        return next
+      }
+      const inspect = await runner.run(['docker', 'inspect', '--format', '{{.State.Running}}', containerId])
+      if (inspect.code !== 0) {
+        const next: ProvisionStatus = { state: 'failed', error: '容器不存在或已删除', containerId, updatedAt: new Date().toISOString() }
+        provisionStatuses.set(nodeId, next)
+        return next
+      }
+      const next: ProvisionStatus = {
+        state: inspect.stdout.trim() === 'true' ? 'ready' : 'stopped',
+        containerId,
+        updatedAt: new Date().toISOString(),
+      }
+      provisionStatuses.set(nodeId, next)
+      return next
+    },
     forget: (nodeId: string) => { provisionStatuses.delete(nodeId) },
   })
   ctx.provide('dshbDockerTester', {

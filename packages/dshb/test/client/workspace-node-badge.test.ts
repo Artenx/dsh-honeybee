@@ -146,6 +146,7 @@ describe('workspace node badge model', () => {
     expect(nodeStatusLabel(node({ sync: { pendingRemoval: false, credentialsRequired: true } }))).toBe('凭据不足')
     expect(nodeStatusLabel(node({ provision: { state: 'provisioning' } }))).toBe('供给中')
     expect(nodeStatusLabel(node({ provision: { state: 'failed' } }))).toBe('供给失败')
+    expect(nodeStatusLabel(node({ provision: { state: 'stopped' } }))).toBe('已停止')
   })
 
   it('maps node state to badge tone', () => {
@@ -154,5 +155,6 @@ describe('workspace node badge model', () => {
     expect(nodeBadgeTone(node({ status: { reachable: false } }))).toBe('error')
     expect(nodeBadgeTone(node({ sync: { pendingRemoval: true } }))).toBe('warning')
     expect(nodeBadgeTone(node({ provision: { state: 'failed' } }))).toBe('error')
+    expect(nodeBadgeTone(node({ provision: { state: 'stopped' } }))).toBe('warning')
   })
 })

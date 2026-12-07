@@ -99,6 +99,7 @@ export function registerDockerRoutes(ctx: Context): void {
           return
         }
 
+        const provisioner = ctx.get('dshbDockerProvisioner') as { refresh?(nodeId: string): Promise<unknown>; forget?(nodeId: string): void } | undefined
         const runner = await resolveHostRunner(ctx, node)
 
         if (!runner) {
@@ -122,18 +123,21 @@ export function registerDockerRoutes(ctx: Context): void {
             if (action === 'delete') {
               const r = await runner.run(['docker', 'rm', '-f', containerId])
               if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || '删除容器失败')
+              provisioner?.forget?.(nodeId)
               sendJson(res, 200, { ok: true, action: 'delete' })
               return
             }
             if (action === 'stop') {
               const r = await runner.run(['docker', 'stop', containerId])
               if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || '停止失败')
+              await provisioner?.refresh?.(nodeId)
               sendJson(res, 200, { ok: true, action: 'stop' })
               return
             }
             if (action === 'start') {
               const r = await runner.run(['docker', 'start', containerId])
               if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || '启动失败')
+              await provisioner?.refresh?.(nodeId)
               sendJson(res, 200, { ok: true, action: 'start' })
               return
             }
@@ -143,6 +147,7 @@ export function registerDockerRoutes(ctx: Context): void {
             const cmd = running ? 'restart' : 'start'
             const r = await runner.run(['docker', cmd, containerId])
             if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || '重启失败')
+            await provisioner?.refresh?.(nodeId)
             sendJson(res, 200, { ok: true, action: 'restart', was: running ? 'running' : 'stopped' })
           } catch (err) {
             sendJson(res, 502, { ok: false, error: err instanceof Error ? err.message : String(err) })

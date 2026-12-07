@@ -9,7 +9,7 @@ export interface NodeBadgeNode {
   connection?: NodeConnection
   runtime?: NodeRuntime
   status?: { reachable?: boolean; lastCheckedAt?: string; error?: string }
-  provision?: { state: 'provisioning' | 'ready' | 'failed'; error?: string; updatedAt?: string }
+  provision?: { state: 'provisioning' | 'ready' | 'failed' | 'stopped'; error?: string; updatedAt?: string }
   sync?: {
     importedVia?: 'peer' | 'offline'
     sourceName?: string
@@ -74,6 +74,7 @@ export function nodeStatusLabel(node: NodeBadgeNode): string {
   if (node.sync?.pendingRemoval) return '待删除'
   if (node.sync?.credentialsRequired) return '凭据不足'
   if (node.provision?.state === 'failed') return '供给失败'
+  if (node.provision?.state === 'stopped') return '已停止'
   if (node.provision?.state === 'provisioning') return '供给中'
   if (node.status?.reachable === true) return '在线'
   if (node.status?.reachable === false) return '离线'
@@ -83,6 +84,7 @@ export function nodeStatusLabel(node: NodeBadgeNode): string {
 export function nodeBadgeTone(node: NodeBadgeNode): NodeBadgeTone {
   if (node.sync?.pendingRemoval || node.sync?.credentialsRequired) return 'warning'
   if (node.provision?.state === 'failed' || node.status?.reachable === false) return 'error'
+  if (node.provision?.state === 'stopped') return 'warning'
   if (node.provision?.state === 'provisioning' || node.status?.reachable === undefined) return 'muted'
   return 'normal'
 }

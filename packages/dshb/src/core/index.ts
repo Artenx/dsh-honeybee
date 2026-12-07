@@ -223,9 +223,11 @@ function startHeartbeat(ctx: Context, registry: NodeRegistry): void {
   const tick = async (): Promise<void> => {
     const sshTester = ctx.get('dshbSshPool') as SshHandshakeTester | undefined
     const dockerTester = ctx.get('dshbDockerTester') as DockerNodeTester | undefined
+    const provisioner = ctx.get('dshbDockerProvisioner') as { refresh?(nodeId: string): Promise<unknown> } | undefined
     for (const node of registry.list()) {
       try {
         await testNode(registry, node.id, sshTester, undefined, dockerTester)
+        await provisioner?.refresh?.(node.id)
       } catch {
         // 单节点心跳失败不影响其他节点
       }

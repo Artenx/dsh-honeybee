@@ -42,7 +42,7 @@ interface NodeProfileView {
   }
   hasSecret: { hasPassword: boolean; hasKey: boolean; hasPassphrase: boolean }
   status?: { reachable?: boolean; lastCheckedAt?: string; error?: string }
-  provision?: { state: 'provisioning' | 'ready' | 'failed'; error?: string; containerId?: string; updatedAt: string }
+  provision?: { state: 'provisioning' | 'ready' | 'failed' | 'stopped'; error?: string; containerId?: string; updatedAt: string }
   sync?: { importedVia?: 'peer' | 'offline'; sourceName?: string; pendingRemoval: boolean; credentialsRequired?: boolean }
 }
 
@@ -124,6 +124,31 @@ const dangerOutlineButtonStyle: CSSProperties = {
   color: 'var(--dsw-alias-state-error-primary)',
   background: 'transparent',
 }
+const compactButtonStyle: CSSProperties = {
+  ...buttonStyle,
+  height: 32,
+  padding: '0 14px',
+  borderRadius: 8,
+  fontSize: 13,
+  lineHeight: '18px',
+}
+const compactPrimaryButtonStyle: CSSProperties = {
+  ...compactButtonStyle,
+  background: 'var(--dsw-alias-button-primary-fill)',
+  color: 'var(--dsw-alias-label-primary-foreground)',
+}
+const compactSecondaryButtonStyle: CSSProperties = {
+  ...compactButtonStyle,
+  border: '1px solid var(--dsw-alias-border-l2)',
+  color: 'var(--dsw-alias-label-primary)',
+  background: 'transparent',
+}
+const compactDangerButtonStyle: CSSProperties = {
+  ...compactButtonStyle,
+  border: '1px solid var(--dsw-alias-state-error-primary)',
+  color: 'var(--dsw-alias-state-error-primary)',
+  background: 'transparent',
+}
 const segmentedControlStyle: CSSProperties = {
   display: 'flex',
   gap: 2,
@@ -143,6 +168,7 @@ const segmentButtonStyle = (active: boolean, disabled: boolean): CSSProperties =
   background: active ? 'var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover))' : 'transparent',
   color: active ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary, var(--dsw-alias-label-tertiary))',
   fontWeight: active ? 600 : 400,
+  whiteSpace: 'nowrap',
   opacity: disabled ? 0.55 : 1,
   cursor: disabled ? 'not-allowed' : 'pointer',
 })
@@ -437,7 +463,7 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
             </div>
             {n.provision && (
               <div style={{ fontSize: 11, marginTop: 2, color: n.provision.state === 'ready' ? 'var(--dsw-alias-state-success-primary)' : n.provision.state === 'failed' ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-state-warn-label)' }}>
-                {n.provision.state === 'provisioning' ? '容器拉起中…' : n.provision.state === 'ready' ? '容器已就绪' : `容器拉起失败：${n.provision.error ?? '未知错误'}`}
+                {n.provision.state === 'provisioning' ? '容器拉起中…' : n.provision.state === 'ready' ? '容器已就绪' : n.provision.state === 'stopped' ? '容器已停止' : `容器拉起失败：${n.provision.error ?? '未知错误'}`}
               </div>
             )}
             {n.sync?.pendingRemoval && <div style={{ fontSize: 11, marginTop: 2, color: 'var(--dsw-alias-state-warn-label)' }}>等待工作区解绑后删除</div>}
@@ -497,8 +523,8 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
             节点名称
             <input style={inputStyle} value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="例如：构建机" />
           </label>
-          <div className="dshb-form-row" style={{ display: 'flex', gap: 10 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, flex: 1, minWidth: 0 }}>
+          <div className="dshb-form-row" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, width: '100%', minWidth: 0 }}>
               <span>节点位置</span>
               <div role="group" aria-label="节点位置" style={segmentedControlStyle}>
                 <button
@@ -521,7 +547,7 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
                 </button>
               </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, flex: 1, minWidth: 0 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13, width: '100%', minWidth: 0 }}>
               <span>运行环境</span>
               <div role="group" aria-label="运行环境" style={segmentedControlStyle}>
                 <button
@@ -638,34 +664,44 @@ export function NodeSection(_props: PropsRuntime<'settings.section'>): ReactElem
             <div style={{ fontSize: 13, color: testResult === '连接成功' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-error-primary)' }}>{testResult}</div>
           )}
 
-          <div style={{ display: 'flex', gap: 10, marginTop: 6, flexWrap: 'wrap' }}>
-            <button type="button" onClick={() => void save()} disabled={busy} style={primaryButtonStyle}>
-              {selectedId === 'new' ? '创建节点' : '保存'}
-            </button>
-            {(form.connectionKind === 'ssh' || (selectedId !== 'new' && form.runtimeKind === 'docker')) && (
-              <button type="button" onClick={() => void test()} disabled={busy || testing} style={secondaryButtonStyle}>
-                {testing ? '测试中…' : '测试连接'}
-              </button>
-            )}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 6, paddingTop: 12, borderTop: '1px solid var(--dsw-alias-border-l2)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span style={{ fontSize: 12, fontWeight: 600, opacity: 0.7 }}>节点操作</span>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button type="button" onClick={() => void save()} disabled={busy} style={compactPrimaryButtonStyle}>
+                  {selectedId === 'new' ? '创建节点' : '保存'}
+                </button>
+                {(form.connectionKind === 'ssh' || (selectedId !== 'new' && form.runtimeKind === 'docker')) && (
+                  <button type="button" onClick={() => void test()} disabled={busy || testing} style={compactSecondaryButtonStyle}>
+                    {testing ? '测试中…' : '测试连接'}
+                  </button>
+                )}
+              </div>
+            </div>
             {selectedId !== 'new' && form.runtimeKind === 'docker' && (
-              <>
-                <button type="button" onClick={() => void dockerAction('provision')} disabled={busy || dockerBusy} style={primaryButtonStyle}>
-                  {dockerBusy ? '操作中…' : '拉起容器'}
-                </button>
-                <button type="button" onClick={() => void dockerAction('restart')} disabled={busy || dockerBusy} style={secondaryButtonStyle}>
-                  {dockerBusy ? '操作中…' : '重启容器'}
-                </button>
-                <button type="button" onClick={() => void dockerAction('stop')} disabled={busy || dockerBusy} style={secondaryButtonStyle}>
-                  {dockerBusy ? '操作中…' : '停止容器'}
-                </button>
-              </>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, opacity: 0.7 }}>容器操作</span>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" onClick={() => void dockerAction('provision')} disabled={busy || dockerBusy} style={compactPrimaryButtonStyle}>
+                    {dockerBusy ? '操作中…' : '拉起容器'}
+                  </button>
+                  <button type="button" onClick={() => void dockerAction('restart')} disabled={busy || dockerBusy} style={compactSecondaryButtonStyle}>
+                    {dockerBusy ? '操作中…' : '重启容器'}
+                  </button>
+                  <button type="button" onClick={() => void dockerAction('stop')} disabled={busy || dockerBusy} style={compactSecondaryButtonStyle}>
+                    {dockerBusy ? '操作中…' : '停止容器'}
+                  </button>
+                </div>
+              </div>
             )}
             {selectedId !== 'new' && (
-              <button type="button" onClick={() => void remove()} disabled={busy} style={dangerOutlineButtonStyle}>
-                删除
-              </button>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 8, borderTop: '1px solid var(--dsw-alias-border-l2)' }}>
+                <button type="button" onClick={() => void remove()} disabled={busy} style={compactDangerButtonStyle}>
+                  删除
+                </button>
+              </div>
             )}
-            {notice && <span style={{ fontSize: 13, alignSelf: 'center', color: notice.kind === 'ok' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-error-primary)' }}>{notice.text}</span>}
+            {notice && <div style={{ fontSize: 13, color: notice.kind === 'ok' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-state-error-primary)' }}>{notice.text}</div>}
           </div>
         </div>
       </div>}
