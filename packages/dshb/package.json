@@ -1,6 +1,6 @@
 {
   "name": "@artenx/dshb",
-  "version": "0.1.66",
+  "version": "0.1.67",
   "description": "给 DSH 加上访问远程节点的能力：支持连接远程宿主机和Docker 容器，可以基于远程节点创建工作区会话，像操作本地环境一样使用远程节点，统一路由文件、Shell 和终端操作；也支持在多个安装本插件的DSH实例间同步节点、会话和项目指令配置，远程部署DSH时支持 Web 认证，以及移动端管理界面适配优化等。",
   "type": "module",
   "main": "lib/index.js",
