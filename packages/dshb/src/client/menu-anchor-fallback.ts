@@ -3,6 +3,7 @@ import { computeMenuPosition, shouldForceMenuPosition, type MenuAlign, type Menu
 
 const POSITIONED_ATTRIBUTE = 'data-dshb-menu-positioned'
 const HOVER_CARD_POSITIONED_ATTRIBUTE = 'data-dshb-hover-card-positioned'
+const MODEL_MENU_POSITIONED_ATTRIBUTE = 'data-dshb-model-menu-positioned'
 
 function supportsAnchorPositioning(): boolean {
   return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
@@ -25,7 +26,7 @@ export function installMenuAnchorFallback(): () => void {
   const anchorPositioningSupported = supportsAnchorPositioning()
   const hoverCardStyle = anchorPositioningSupported ? undefined : document.createElement('style')
   if (hoverCardStyle) {
-    hoverCardStyle.textContent = '[class*="_compact"][style*="position-anchor"]{inset:auto!important;height:fit-content!important;max-height:calc(100vh - 16px)!important;overflow:auto!important}'
+    hoverCardStyle.textContent = '[class*="_compact"][style*="position-anchor"]{inset:auto!important;height:fit-content!important;max-height:calc(100vh - 16px)!important;overflow:auto!important}[data-model-menu]{right:auto!important;bottom:auto!important}'
     document.head.appendChild(hoverCardStyle)
   }
   const mobile = window.matchMedia(MOBILE_QUERY)
@@ -56,6 +57,43 @@ export function installMenuAnchorFallback(): () => void {
     const trigger = findFallbackTrigger(side)
     if (trigger) anchors.set(menu, trigger)
     return trigger
+  }
+
+  const findModelMenuTrigger = (menu: HTMLElement): HTMLElement | undefined => {
+    if (menu.id) {
+      for (const trigger of Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-controls]'))) {
+        if (trigger.getAttribute('aria-controls') === menu.id) return trigger
+      }
+    }
+    const anchorName = menu.style.getPropertyValue('--dsh-model-anchor').trim()
+    if (anchorName) {
+      for (const trigger of Array.from(document.querySelectorAll<HTMLButtonElement>('button[style]'))) {
+        if (trigger.style.getPropertyValue('--dsh-model-anchor').trim() === anchorName) return trigger
+      }
+    }
+    return undefined
+  }
+
+  const positionModelMenu = (menu: HTMLElement): void => {
+    const trigger = findModelMenuTrigger(menu)
+    if (!trigger) return
+    setStyleIfChanged(menu, 'position', 'fixed')
+    setStyleIfChanged(menu, 'top', '0px')
+    setStyleIfChanged(menu, 'left', '0px')
+    setStyleIfChanged(menu, 'right', 'auto')
+    setStyleIfChanged(menu, 'bottom', 'auto')
+    const position = computeMenuPosition(toRect(trigger), toRect(menu), 'top', 'end', {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    }, 8, 12)
+    setStyleIfChanged(menu, 'left', `${position.left}px`)
+    setStyleIfChanged(menu, 'top', `${position.top}px`)
+    setStyleIfChanged(menu, 'position-anchor', 'none')
+    setStyleIfChanged(menu, 'position-area', 'none')
+    setStyleIfChanged(menu, 'position-try-fallbacks', 'none')
+    setStyleIfChanged(menu, 'align-self', 'end')
+    setStyleIfChanged(menu, 'justify-self', 'end')
+    menu.setAttribute(MODEL_MENU_POSITIONED_ATTRIBUTE, '')
   }
 
   const positionMenu = (menu: HTMLElement): void => {
@@ -113,6 +151,10 @@ export function installMenuAnchorFallback(): () => void {
       positionMenu(menu)
     }
     if (anchorPositioningSupported) return
+    for (const menu of Array.from(document.querySelectorAll<HTMLElement>('[data-model-menu]'))) {
+      resizeObserver?.observe(menu)
+      positionModelMenu(menu)
+    }
     for (const card of Array.from(document.querySelectorAll<HTMLElement>('[class*="_compact"][style*="position-anchor"]'))) {
       resizeObserver?.observe(card)
       positionHoverCard(card)
@@ -132,7 +174,7 @@ export function installMenuAnchorFallback(): () => void {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ['style', 'data-anchor-side', 'data-anchor-align', 'role', 'aria-hidden', 'aria-expanded', 'aria-haspopup', 'aria-controls'],
+    attributeFilter: ['style', 'data-anchor-side', 'data-anchor-align', 'data-model-menu', 'role', 'aria-hidden', 'aria-expanded', 'aria-haspopup', 'aria-controls'],
   })
   window.addEventListener('scroll', schedule, true)
   window.addEventListener('resize', schedule)
@@ -157,6 +199,19 @@ export function installMenuAnchorFallback(): () => void {
       menu.style.removeProperty('top')
       menu.style.removeProperty('position-anchor')
       menu.removeAttribute(POSITIONED_ATTRIBUTE)
+    }
+    for (const menu of Array.from(document.querySelectorAll<HTMLElement>(`[${MODEL_MENU_POSITIONED_ATTRIBUTE}]`))) {
+      menu.style.removeProperty('position')
+      menu.style.removeProperty('top')
+      menu.style.removeProperty('left')
+      menu.style.removeProperty('right')
+      menu.style.removeProperty('bottom')
+      menu.style.removeProperty('position-anchor')
+      menu.style.removeProperty('position-area')
+      menu.style.removeProperty('position-try-fallbacks')
+      menu.style.removeProperty('align-self')
+      menu.style.removeProperty('justify-self')
+      menu.removeAttribute(MODEL_MENU_POSITIONED_ATTRIBUTE)
     }
     for (const card of Array.from(document.querySelectorAll<HTMLElement>(`[${HOVER_CARD_POSITIONED_ATTRIBUTE}]`))) {
       card.style.removeProperty('position')

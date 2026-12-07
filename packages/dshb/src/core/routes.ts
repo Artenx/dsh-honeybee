@@ -203,7 +203,7 @@ export async function registerNodeRoutes(
             nodes.map(async (n) => {
               const sync = syncViews?.get(n.id)
               const model = modelById.get(n.id)
-              if (model?.runtime.kind === 'docker') await provisioner?.refresh?.(n.id)
+              if (model?.runtime.kind === 'docker') void provisioner?.refresh?.(n.id).catch(() => {})
               return {
                 ...n,
                 ...(model ? { connection: model.connection, runtime: model.runtime } : {}),

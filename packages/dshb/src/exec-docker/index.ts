@@ -33,6 +33,7 @@ export interface ProvisionStatus {
 export function apply(ctx: Context): void {
   const worlds = new DockerWorldRegistry()
   const provisionStatuses = new Map<string, ProvisionStatus>()
+  const refreshing = new Set<string>()
   ctx.provide('dshbDockerWorlds', worlds)
   sharedWorldResolver().setRegistry({
     get: (nodeId: string) => worlds.get(nodeId),
@@ -90,32 +91,38 @@ export function apply(ctx: Context): void {
     },
     status: (nodeId: string) => provisionStatuses.get(nodeId),
     refresh: async (nodeId: string) => {
-      const nodeRegistry = ctx.get('nodeRegistry') as NodeRegistryLike | undefined
-      const node = nodeRegistry?.get(nodeId)
-      if (!node) return undefined
-      const model = normalizeNodeProfile(node)
-      if (model.runtime.kind !== 'docker') return undefined
-      const containerId = model.runtime.containerId
-      if (!containerId) return provisionStatuses.get(nodeId)
-      const runner = await resolveHostRunner(ctx, node)
-      if (!runner) {
-        const next: ProvisionStatus = { state: 'failed', error: '节点执行通道未就绪', containerId, updatedAt: new Date().toISOString() }
+      if (refreshing.has(nodeId)) return provisionStatuses.get(nodeId)
+      refreshing.add(nodeId)
+      try {
+        const nodeRegistry = ctx.get('nodeRegistry') as NodeRegistryLike | undefined
+        const node = nodeRegistry?.get(nodeId)
+        if (!node) return undefined
+        const model = normalizeNodeProfile(node)
+        if (model.runtime.kind !== 'docker') return undefined
+        const containerId = model.runtime.containerId
+        if (!containerId) return provisionStatuses.get(nodeId)
+        const runner = await resolveHostRunner(ctx, node)
+        if (!runner) {
+          const next: ProvisionStatus = { state: 'failed', error: '节点执行通道未就绪', containerId, updatedAt: new Date().toISOString() }
+          provisionStatuses.set(nodeId, next)
+          return next
+        }
+        const inspect = await runner.run(['docker', 'inspect', '--format', '{{.State.Running}}', containerId])
+        if (inspect.code !== 0) {
+          const next: ProvisionStatus = { state: 'failed', error: '容器不存在或已删除', containerId, updatedAt: new Date().toISOString() }
+          provisionStatuses.set(nodeId, next)
+          return next
+        }
+        const next: ProvisionStatus = {
+          state: inspect.stdout.trim() === 'true' ? 'ready' : 'stopped',
+          containerId,
+          updatedAt: new Date().toISOString(),
+        }
         provisionStatuses.set(nodeId, next)
         return next
+      } finally {
+        refreshing.delete(nodeId)
       }
-      const inspect = await runner.run(['docker', 'inspect', '--format', '{{.State.Running}}', containerId])
-      if (inspect.code !== 0) {
-        const next: ProvisionStatus = { state: 'failed', error: '容器不存在或已删除', containerId, updatedAt: new Date().toISOString() }
-        provisionStatuses.set(nodeId, next)
-        return next
-      }
-      const next: ProvisionStatus = {
-        state: inspect.stdout.trim() === 'true' ? 'ready' : 'stopped',
-        containerId,
-        updatedAt: new Date().toISOString(),
-      }
-      provisionStatuses.set(nodeId, next)
-      return next
     },
     forget: (nodeId: string) => { provisionStatuses.delete(nodeId) },
   })

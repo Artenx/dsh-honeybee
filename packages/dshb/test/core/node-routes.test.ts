@@ -119,4 +119,55 @@ describe('node routes', () => {
     expect(body.connection).toMatchObject({ kind: 'ssh' })
     expect(body.runtime).toMatchObject({ kind: 'docker' })
   })
+
+  it('returns the node list without waiting for container refresh', async () => {
+    const node = {
+      id: 'n1234567890ad',
+      name: 'container',
+      type: 'remote-docker',
+      ssh: { host: '10.0.0.8', port: 22, username: 'root', auth: { kind: 'agent' } },
+      docker: { mode: 'managed', containerId: 'container-id', image: 'node:24' },
+      createdAt: '2026-12-04T00:00:00.000Z',
+      updatedAt: '2026-12-04T00:00:00.000Z',
+    }
+    const model = {
+      id: node.id,
+      name: node.name,
+      connection: { kind: 'ssh', ...node.ssh },
+      runtime: { kind: 'docker', ...node.docker },
+      createdAt: node.createdAt,
+      updatedAt: node.updatedAt,
+    }
+    const refresh = vi.fn(() => new Promise<unknown>(() => {}))
+    const registry = {
+      list: vi.fn(() => [node]),
+      listModels: vi.fn(() => [model]),
+      hasSecret: vi.fn(async () => ({ hasPassword: false, hasKey: false, hasPassphrase: false })),
+      status: vi.fn(() => ({ reachable: true })),
+    }
+    const bindings = { list: vi.fn(() => []) }
+    const routes: Array<{ handler: (req: never, res: never) => unknown }> = []
+    const ctx = {
+      webServer: {
+        register(route: { handler: (req: never, res: never) => unknown }) {
+          routes.push(route)
+          return () => {}
+        },
+      },
+      effect(register: () => () => void) { register() },
+      get(name: string) {
+        if (name === 'dshbDockerProvisioner') {
+          return { refresh, status: () => ({ state: 'ready', containerId: 'container-id', updatedAt: node.updatedAt }) }
+        }
+        return undefined
+      },
+    }
+
+    await registerNodeRoutes(ctx as never, registry as never, bindings as never)
+    const response = await requestRoute(routes[0], 'GET', '/api/dshb/nodes')
+
+    expect(response.status).toBe(200)
+    expect(response.body.nodes).toHaveLength(1)
+    expect(refresh).toHaveBeenCalledWith(node.id)
+  })
 })
