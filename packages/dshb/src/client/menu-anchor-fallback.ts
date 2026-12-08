@@ -24,16 +24,44 @@ function toRect(element: Element): MenuRect {
   return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right, width: rect.width, height: rect.height }
 }
 
-function setStyleIfChanged(element: HTMLElement, property: string, value: string): void {
-  if (element.style.getPropertyValue(property) === value) return
-  element.style.setProperty(property, value)
+function setStyleIfChanged(element: HTMLElement, property: string, value: string, priority = ''): void {
+  if (element.style.getPropertyValue(property) === value && element.style.getPropertyPriority(property) === priority) return
+  element.style.setProperty(property, value, priority)
+}
+
+/**
+ * Safari 不支持 CSS anchor positioning，上游工作区悬浮卡片的尺寸在 Safari 下
+ * 会退回普通块级布局：卡片带有 `height/min-height:100%`，或作为 grid/flex
+ * 子项被 `stretch`，于是被拉成整列高度。
+ *
+ * 尺寸覆盖必须走样式表 `!important`：上游对这些属性也用了 `!important` 时，
+ * 内联的非 important 声明会被压过去。每张卡片不同的 top/left 仍在 JS 里
+ * 以 inline `!important` 写入。
+ */
+export const HOVER_CARD_LAYOUT_CSS =
+  '[data-dshb-hover-card-positioned]{' +
+  'position:fixed!important;inset:auto!important;' +
+  'height:auto!important;block-size:auto!important;min-height:0!important;' +
+  'max-height:360px!important;max-height:min(360px,calc(100dvh - 16px))!important;' +
+  'overflow:auto!important;margin:0!important;' +
+  'align-self:auto!important;justify-self:auto!important;place-self:auto!important;' +
+  'position-area:none!important;position-try-fallbacks:none!important}'
+
+/**
+ * 悬浮卡片的最大高度：内容再多也不超过 360px，并给视口上下留 16px。
+ * 这是 Safari 尺寸回退的安全上限，正常卡片按内容收缩后远小于该值。
+ */
+export function hoverCardMaxHeight(viewportHeight: number): number {
+  return Math.min(360, Math.max(0, viewportHeight - 16))
 }
 
 export function installMenuAnchorFallback(): () => void {
   const anchorPositioningSupported = supportsAnchorPositioning() && !isSafariBrowser()
   const hoverCardStyle = anchorPositioningSupported ? undefined : document.createElement('style')
   if (hoverCardStyle) {
-    hoverCardStyle.textContent = '[class*="_compact"][class*="_card"]:not([data-dshb-hover-card-positioned]){visibility:hidden!important}[data-model-menu]{right:auto!important;bottom:auto!important}'
+    hoverCardStyle.textContent = '[class*="_compact"][class*="_card"]:not([data-dshb-hover-card-positioned]){visibility:hidden!important}'
+      + HOVER_CARD_LAYOUT_CSS
+      + '[data-model-menu]{right:auto!important;bottom:auto!important}'
     document.head.appendChild(hoverCardStyle)
   }
   const mobile = window.matchMedia(MOBILE_QUERY)
@@ -160,29 +188,32 @@ export function installMenuAnchorFallback(): () => void {
   const positionHoverCard = (card: HTMLElement): void => {
     const anchor = findHoverCardAnchor(card)
     if (!anchor) return
-    setStyleIfChanged(card, 'position', 'fixed')
-    setStyleIfChanged(card, 'top', '0px')
-    setStyleIfChanged(card, 'left', '0px')
-    setStyleIfChanged(card, 'right', 'auto')
-    setStyleIfChanged(card, 'bottom', 'auto')
-    setStyleIfChanged(card, 'height', 'fit-content')
-    setStyleIfChanged(card, 'max-height', `${Math.max(0, window.innerHeight - 16)}px`)
-    setStyleIfChanged(card, 'overflow', 'auto')
+    // 先落尺寸约束再测量：Safari 下卡片可能是被拉伸的 grid/flex 子项，
+    // 不先收缩会把整列高度带进 computeMenuPosition，top 被钳到视口顶部。
+    setStyleIfChanged(card, 'position', 'fixed', 'important')
+    setStyleIfChanged(card, 'inset', 'auto', 'important')
+    setStyleIfChanged(card, 'top', '0px', 'important')
+    setStyleIfChanged(card, 'left', '0px', 'important')
+    setStyleIfChanged(card, 'right', 'auto', 'important')
+    setStyleIfChanged(card, 'bottom', 'auto', 'important')
+    setStyleIfChanged(card, 'height', 'auto', 'important')
+    setStyleIfChanged(card, 'block-size', 'auto', 'important')
+    setStyleIfChanged(card, 'min-height', '0', 'important')
+    setStyleIfChanged(card, 'max-height', `${hoverCardMaxHeight(window.innerHeight)}px`, 'important')
+    setStyleIfChanged(card, 'overflow', 'auto', 'important')
+    setStyleIfChanged(card, 'margin', '0', 'important')
+    setStyleIfChanged(card, 'align-self', 'auto', 'important')
+    setStyleIfChanged(card, 'justify-self', 'auto', 'important')
+    setStyleIfChanged(card, 'place-self', 'auto', 'important')
     const position = computeMenuPosition(toRect(anchor), toRect(card), 'right', 'start', {
       width: window.innerWidth,
       height: window.innerHeight,
     })
-    setStyleIfChanged(card, 'left', `${position.left}px`)
-    setStyleIfChanged(card, 'top', `${position.top}px`)
-    setStyleIfChanged(card, 'bottom', 'auto')
-    setStyleIfChanged(card, 'right', 'auto')
-    setStyleIfChanged(card, 'position-anchor', 'none')
-    setStyleIfChanged(card, 'position-area', 'none')
-    setStyleIfChanged(card, 'position-try-fallbacks', 'none')
-    setStyleIfChanged(card, 'align-self', 'auto')
-    setStyleIfChanged(card, 'justify-self', 'auto')
-    setStyleIfChanged(card, 'place-self', 'auto')
-    setStyleIfChanged(card, 'margin', '0')
+    setStyleIfChanged(card, 'left', `${position.left}px`, 'important')
+    setStyleIfChanged(card, 'top', `${position.top}px`, 'important')
+    setStyleIfChanged(card, 'position-anchor', 'none', 'important')
+    setStyleIfChanged(card, 'position-area', 'none', 'important')
+    setStyleIfChanged(card, 'position-try-fallbacks', 'none', 'important')
     card.setAttribute(HOVER_CARD_POSITIONED_ATTRIBUTE, '')
   }
 
@@ -264,16 +295,21 @@ export function installMenuAnchorFallback(): () => void {
       card.style.removeProperty('position')
       card.style.removeProperty('inset')
       card.style.removeProperty('height')
+      card.style.removeProperty('block-size')
+      card.style.removeProperty('min-height')
       card.style.removeProperty('max-height')
       card.style.removeProperty('overflow')
+      card.style.removeProperty('margin')
       card.style.removeProperty('left')
       card.style.removeProperty('top')
       card.style.removeProperty('bottom')
       card.style.removeProperty('right')
+      card.style.removeProperty('position-anchor')
       card.style.removeProperty('position-area')
       card.style.removeProperty('position-try-fallbacks')
       card.style.removeProperty('align-self')
       card.style.removeProperty('justify-self')
+      card.style.removeProperty('place-self')
       card.removeAttribute(HOVER_CARD_POSITIONED_ATTRIBUTE)
     }
   }
