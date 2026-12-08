@@ -21,4 +21,25 @@ describe('Docker subprocess runtime', () => {
     expect(handle.collected.stderr?.readFrom(0)).toEqual({ text: 'warn\n', nextOffset: 5, lossy: false })
     await expect(handle.waitForExit()).resolves.toBe(true)
   })
+
+  it('keeps the Host process alive when exec fails before any stream consumer', async () => {
+    const client = {
+      exec: vi.fn(async () => {
+        throw new Error('ssh/docker exec failed')
+      }),
+    }
+    const runtime = new DockerSubprocessRuntime(client as never)
+    const handle = runtime.spawn({
+      argv: ['bash', '-c', 'echo hi'],
+      cwd: '/root',
+      stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+      graceMs: 1000,
+    })
+
+    await expect(handle.done).rejects.toThrow('ssh/docker exec failed')
+    // A failed exec destroys stdout/stderr with the error. Without the no-op
+    // 'error' listeners this tick would emit an unhandled 'error' event and
+    // terminate the process that also hosts the DSH web server.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  })
 })

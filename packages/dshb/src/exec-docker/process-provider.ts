@@ -98,6 +98,12 @@ export class DockerSubprocessRuntime {
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
     const stdout = new PassThrough()
     const stderr = new PassThrough()
+    // A failed exec destroys both streams with its error before any consumer can
+    // attach a listener; without a listener Node emits an unhandled 'error' event
+    // and the whole Host process exits. Keep the error internals swallowed here:
+    // consumers still observe the failure through `done`.
+    stdout.on('error', () => {})
+    stderr.on('error', () => {})
     let stdoutBuffer = Buffer.alloc(0)
     let stderrBuffer = Buffer.alloc(0)
     const promise = this.client.exec(normalizeDockerArgv(spec.argv), spec.cwd, normalizeDockerEnv(spec.env))
