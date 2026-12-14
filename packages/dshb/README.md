@@ -30,8 +30,8 @@ The Authentication settings entry appears in the browser-based Web app. The DSH 
 
 ## Requirements / 环境要求
 
-- Node.js 22.13 or newer
-- DeepSeek Harness 0.1.7-rc.1, 0.2.1-rc.2, or 0.2.2-rc.1 (Web or Desktop)
+- Node.js `^24.22.3 || >=26.13.1`
+- DeepSeek Harness 0.3.0-rc.2 (Web or Desktop)
 
 Source code and complete documentation: https://github.com/Artenx/dsh-honeybee
 源码与完整文档：https://github.com/Artenx/dsh-honeybee

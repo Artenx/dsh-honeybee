@@ -234,3 +234,15 @@ Entries discovered by the Agent during task execution should follow this format:
   - dsh 升级到新版本后，严格 peer 版本门会拒载仅声明旧版的插件；改核心前先看 `dsh plugin --profile web list` 的 incompatible 告警，按用户决定卸载或升级对应插件
   - 升级前备份 profile 的 package.json/pnpm-lock.yaml/pnpm-workspace.yaml 与 node_modules/@artenx/dshb 到 `/root/dshb-backup-<stamp>`；不要用 `docker commit` 做备份（实测 >10 分钟仍不结束，直接 npm 回滚更快）
   - 本次备份：`/root/dshb-backup-20261207-011852`。`dsh-mnemon` 已升级到 0.5.62，但 alpha.4 下仍报 `cannot get property "root" without inject`，其 6 个条目未激活，DSH 主服务正常
+
+[Project Knowledge Summary]
+- Date: 2026-12-14
+- Context: Agent 按用户要求完成 DSH 0.3.0-rc.2 兼容适配（本地提交，未发布）
+- Category: Build Methods
+- Instructions:
+  - dsh 0.3.0-rc.2 的 engines 要求 Node `^24.22.3 || >=26.13.1`；构建/运行需 Node 24.24.0（非 22.x）。兼容声明统一为 `dshReleases/engines.dsh/peerDependencies` = `>=0.3.0-rc.2 <0.4.0`，`dsh.compatibility.nodeVersions` 与上游 Node range 一致
+  - dsh-host-webserver 0.3.0 新增 resource 路由：`register(WebRoute | WebResourceRoute)`，fallback 支持 `{handler,auth}` 或 `{resource,auth}` 对象。DSHB 认证装饰必须透传 resource（由上游 `webserver/authorize` 按 auth 规则决断），对象式 handler fallback 仍需包认证门并保留 auth；不能把 resource 改写成 handler。回归测试在 `test/auth/decorate-webserver.test.ts`
+  - Session 实现从 `@deepseek-ai/dsh-session` 拆到 `@deepseek-ai/dsh-session-store`（`Session` 在旧包只剩 type）；构造函数变为 `SessionData + Session.fromData(data,{mode:'create'})`。测试夹具在 `test/helpers/session.ts` 用 `checkSessionLog` + `ArraySessionData` + 无状态 SessionDataService 桩构造 detached 会话。运行时服务名（sessionPersistence/attachments/spillStore/workspaceRegistry 等）未变
+  - 0.3.0 profile 自带 `authentication-token` 与 `connection.authentication`，DSHB 走 upstream 认证分支（`__DSHB_AUTH_MODE__='upstream'`），legacy AuthGate 装饰路径仅在无上游认证的 profile 生效
+  - 验证口径：`pnpm install --frozen-lockfile && pnpm build && pnpm typecheck && pnpm test`（462 用例，451 通过/11 skip）；再用 `npx @deepseek-ai/dsh@0.3.0-rc.2 plugin --profile web add <packages/dshb>` + `npx ... web` 启动，带日志 token 访问首页 200、HTML 含 dshb/client.js 与 `__DSHB_AUTH_MODE__`、`/api/dshb/nodes` 200 且无激活告警
+  - pnpm 11 安装 0.3.0-rc.2 时会自动把各包追加进 `pnpm-workspace.yaml` 的 minimumReleaseAgeExclude（保留该变更，frozen-lockfile 依赖它）；ssh2/cpu-features 的可选原生绑定在缺 g++ 环境失败属正常，ssh2 回退 JS 实现

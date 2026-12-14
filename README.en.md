@@ -15,7 +15,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT" /></a>
   <a href="https://github.com/topics/dsh-plugin"><img src="https://img.shields.io/badge/topic-dsh--plugin-amber?style=flat-square" alt="dsh-plugin" /></a>
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/upstream-dsh%400.2.2--rc.1-blue?style=flat-square" alt="upstream dsh 0.2.2-rc.1" /></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/upstream-dsh%400.3.0--rc.2-blue?style=flat-square" alt="upstream dsh 0.3.0-rc.2" /></a>
   <img src="https://img.shields.io/badge/status-developing-orange?style=flat-square" alt="status" />
 </p>
 
@@ -40,7 +40,7 @@ A single web entry drives execution environments across multiple cloud hosts or 
 
 ### Prerequisites
 
-- Node.js >= 22.13
+- Node.js `^24.22.3 || >=26.13.1` (required by DSH 0.3.0)
 - pnpm >= 11
 - A runnable DSH environment
 - Docker Engine pre-installed on the target host if using Docker nodes

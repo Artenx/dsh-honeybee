@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
-import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
+import type { WebFallback, WebResourceRoute, WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { Context } from '@deepseek-ai/cordis'
 import { sharedCredentialStore } from './credentials.js'
 import { AuthGate, rewriteToLoopback } from './gate.js'
@@ -13,20 +13,25 @@ export default class AuthedWebServer extends WebServer {
     super(ctx, config)
   }
 
-  override register(route: WebRoute): () => void {
+  override register(route: WebRoute | WebResourceRoute): () => void {
+    // 0.3.0 起命名路由也可以是 resource；resource 自带 auth 规则，由上游
+    // webserver/authorize 决断，保持原契约直接注册。
+    if ('resource' in route) return super.register(route)
     return super.register({ ...route, handler: (req, res) => this.guarded(route, req, res) })
   }
 
-  override registerFallback(handler: WebRoute['handler'] | { resource: unknown }): () => void {
-    if (typeof handler === 'object'
-      && handler !== null
-      && 'resource' in handler
-      && typeof handler.resource === 'function') {
-      return super.registerFallback(handler as unknown as WebRoute['handler'])
+  override registerFallback(fallback: WebRoute['handler'] | WebFallback): () => void {
+    if (typeof fallback === 'function') {
+      return super.registerFallback((req, res) =>
+        this.guarded({ kind: 'exact', path: '/', handler: fallback }, req, res),
+      )
     }
-    return super.registerFallback((req, res) =>
-      this.guarded({ kind: 'exact', path: '/', handler: handler as WebRoute['handler'] }, req, res),
-    )
+    if ('resource' in fallback) return super.registerFallback(fallback)
+    return super.registerFallback({
+      ...fallback,
+      handler: (req, res) =>
+        this.guarded({ kind: 'exact', path: '/', handler: fallback.handler }, req, res),
+    })
   }
 
   override registerUpgrade(route: WebUpgradeRoute): () => void {

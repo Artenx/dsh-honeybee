@@ -1,12 +1,12 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
+import type { WebFallback, WebResourceRoute, WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import type WebServer from '@deepseek-ai/dsh-host-webserver'
 import { AuthGate, rewriteToLoopback } from './gate.js'
 import type { CredentialStore } from './credentials.js'
 
-type ResourceFallback = { resource: unknown }
-type CompatibleFallback = WebRoute['handler'] | ResourceFallback
+type ResourceFallback = Pick<WebResourceRoute, 'resource' | 'auth'>
+type CompatibleFallback = WebRoute['handler'] | WebFallback
 
 function isResourceFallback(fallback: CompatibleFallback): fallback is ResourceFallback {
   return typeof fallback === 'object'
@@ -20,7 +20,8 @@ export function decorateWebServer(
   store: CredentialStore,
   gate = new AuthGate(store),
 ): () => void {
-  const origRegister = webServer.register.bind(webServer)
+  const origRegister = webServer.register.bind(webServer) as
+    (route: WebRoute | WebResourceRoute) => () => void
   const fallbackServer = webServer as unknown as {
     registerFallback: (fallback: CompatibleFallback) => () => void
     fallback?: CompatibleFallback & { __dshbGated?: true }
@@ -28,7 +29,10 @@ export function decorateWebServer(
   const origRegisterFallback = fallbackServer.registerFallback.bind(webServer)
   const origRegisterUpgrade = webServer.registerUpgrade.bind(webServer)
 
-  const gatedRegister = (route: WebRoute): (() => void) => {
+  const gatedRegister = (route: WebRoute | WebResourceRoute): (() => void) => {
+    // 0.3.0 resource 路由携带由上游 webserver/authorize 决断的 auth 规则，
+    // 保持原契约直接注册，不能把它改写成 handler。
+    if ('resource' in route) return origRegister(route)
     return origRegister({
       ...route,
       handler: (req, res) => guarded(route, req, res),
@@ -36,12 +40,19 @@ export function decorateWebServer(
   }
   webServer.register = gatedRegister
 
-  const gatedRegisterFallback = (handler: CompatibleFallback): (() => void) => {
+  const gatedRegisterFallback = (fallback: CompatibleFallback): (() => void) => {
     // Newer DSH releases register SPA fallbacks as resources. Their resource
     // callback owns index authorization and must keep its original contract.
-    if (isResourceFallback(handler)) return origRegisterFallback(handler)
+    if (isResourceFallback(fallback)) return origRegisterFallback(fallback)
+    if (typeof fallback === 'object' && fallback !== null && 'handler' in fallback) {
+      return origRegisterFallback({
+        ...fallback,
+        handler: (req, res) =>
+          guarded({ kind: 'exact', path: '/', handler: fallback.handler }, req, res),
+      })
+    }
     return origRegisterFallback((req, res) =>
-      guarded({ kind: 'exact', path: '/', handler }, req, res),
+      guarded({ kind: 'exact', path: '/', handler: fallback }, req, res),
     )
   }
   fallbackServer.registerFallback = gatedRegisterFallback

@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
-import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
+import { SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
+import { createSession } from '../helpers/session.js'
 import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { SyncStateStore } from '../../src/core/sync/stores.js'
@@ -48,7 +49,7 @@ function toolSession(id: string, cwd: string, image: ImageAttachmentRef, spillRe
     cwd,
     isSeeded: false,
   }
-  const session = Session.create(sessionId, undefined, header)
+  const session = createSession(header)
   const callId = ToolCallId(`call-${id}`)
   session.append('turn/start', { turn: 1 })
   session.append('step/start', { turn: 1, step: 1 })
@@ -494,7 +495,7 @@ function addPlainSession(env: TestEnvironment, workspaceId: string, idText: stri
     cwd: workspace.path,
     isSeeded: false,
   }
-  const session = Session.create(id, undefined, header)
+  const session = createSession(header)
   session.append('turn/start', { turn: 1 })
   session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   env.persistence.add(session)
@@ -833,7 +834,7 @@ describe('session sync', () => {
     source.attachments.addImage(sharedImage, Buffer.from('shared import bytes'))
     const makeSession = (idText: string): SessionId => {
       const id = SessionId(idText)
-      const session = Session.create(id, undefined, {
+      const session = createSession({
         id,
         version: SESSION_FORMAT_VERSION,
         createdAt: Date.now(),
@@ -876,7 +877,7 @@ describe('session sync', () => {
     const targetEntry = targetManifest.entries.find((entry) => entry.metadata.originEntityId === String(sourceSessionId))!
 
     const stored = source.persistence.sessions.get(String(sourceSessionId))!
-    const nextTurn = Session.create(sourceSessionId, undefined, stored.header)
+    const nextTurn = createSession(stored.header)
     nextTurn.append('turn/start', { turn: 2 })
     stored.events.push({ ...nextTurn.snapshotEvents()[0]!, seq: stored.events.length })
     stored.revision += 1
@@ -1588,7 +1589,7 @@ describe('超大内容会话的导出降级', () => {
   function fileSession(id: string, cwd: string, file: FileAttachmentRef): Session {
     const sessionId = SessionId(id)
     const header: SessionHeader = { id: sessionId, version: SESSION_FORMAT_VERSION, createdAt: Date.now(), cwd, isSeeded: false }
-    const session = Session.create(sessionId, undefined, header)
+    const session = createSession(header)
     const callId = ToolCallId(`call-${id}`)
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
@@ -1632,7 +1633,7 @@ describe('超大内容会话的导出降级', () => {
     const callId = ToolCallId('call-big-events')
     const sessionId = SessionId('session-big-events')
     const header: SessionHeader = { id: sessionId, version: SESSION_FORMAT_VERSION, createdAt: Date.now(), cwd: workspace.path, isSeeded: false }
-    const session = Session.create(sessionId, undefined, header)
+    const session = createSession(header)
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })
     session.append('tool/call', { turn: 1, step: 1, callId, name: 'bash', arguments: '{}' })
@@ -1756,7 +1757,7 @@ describe('带外对象流', () => {
   function spillSession(id: string, cwd: string, spillRef: { locator: string; bytes: number; retrievalHint: string }): Session {
     const sessionId = SessionId(id)
     const header: SessionHeader = { id: sessionId, version: SESSION_FORMAT_VERSION, createdAt: Date.now(), cwd, isSeeded: false }
-    const session = Session.create(sessionId, undefined, header)
+    const session = createSession(header)
     const callId = ToolCallId(`call-${id}`)
     session.append('turn/start', { turn: 1 })
     session.append('step/start', { turn: 1, step: 1 })

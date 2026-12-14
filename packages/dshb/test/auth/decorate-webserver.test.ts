@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
-import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
+import type { WebResourceRoute, WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type WebServer from '@deepseek-ai/dsh-host-webserver'
 import { CredentialStore } from '../../src/auth/credentials.js'
 import { decorateWebServer } from '../../src/auth/decorate-webserver.js'
@@ -10,13 +10,13 @@ import { mintRelayCookie } from '../../src/core/sync/relay-auth.js'
 function createWebServer(): {
   webServer: WebServer
   fallback: () => unknown
-  route: () => WebRoute | undefined
+  route: () => WebRoute | WebResourceRoute | undefined
 } {
   let registeredFallback: unknown
-  let registeredRoute: WebRoute | undefined
+  let registeredRoute: WebRoute | WebResourceRoute | undefined
   const server = {
     port: 3080,
-    register(route: WebRoute) {
+    register(route: WebRoute | WebResourceRoute) {
       registeredRoute = route
       return () => { registeredRoute = undefined }
     },
@@ -84,6 +84,43 @@ describe('webserver auth decoration', () => {
     expect(await gate.decide(req2)).toBe('redirect-login')
   })
 
+  it('passes named resource routes through with their upstream auth rule', () => {
+    const fixture = createWebServer()
+    const dispose = decorateWebServer(fixture.webServer, new CredentialStore())
+    const resource = vi.fn()
+    const route: WebResourceRoute = { kind: 'exact', path: '/healthz', resource, auth: 'anonymous' }
+
+    fixture.webServer.register(route)
+
+    // resource 由上游 webserver/authorize 按 auth 规则放行，不能被改写成 handler。
+    expect(fixture.route()).toBe(route)
+    dispose()
+  })
+
+  it('guards object handler fallbacks and preserves their auth rule', async () => {
+    const fixture = createWebServer()
+    const dispose = decorateWebServer(fixture.webServer, new CredentialStore())
+    const handler = vi.fn()
+    const auth = (): 'anonymous' => 'anonymous'
+    const compatibleServer = fixture.webServer as unknown as {
+      registerFallback(value: unknown): () => void
+    }
+    const req = request('/')
+    const res = response()
+
+    compatibleServer.registerFallback({ handler, auth })
+    const fallback = fixture.fallback() as {
+      handler: (req: IncomingMessage, res: ServerResponse) => void
+      auth: typeof auth
+    }
+    expect(fallback.auth).toBe(auth)
+    await fallback.handler(req, res)
+
+    expect(handler).toHaveBeenCalledWith(req, res)
+    expect(req.headers.host).toBe('127.0.0.1:3080')
+    dispose()
+  })
+
   it('preserves resource-object SPA fallbacks', () => {
     const fixture = createWebServer()
     const dispose = decorateWebServer(fixture.webServer, new CredentialStore())
@@ -115,7 +152,7 @@ describe('webserver auth decoration', () => {
 
     const handler = vi.fn()
     fixture.webServer.register({ kind: 'exact', path: '/plain', handler })
-    expect(fixture.route()?.handler).toBe(handler)
+    expect((fixture.route() as WebRoute | undefined)?.handler).toBe(handler)
 
     const fallback = vi.fn()
     const compatibleServer = fixture.webServer as unknown as {

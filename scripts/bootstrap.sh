@@ -16,7 +16,7 @@
 #   DSH        exact command used to drive dsh; overrides auto-detection
 set -euo pipefail
 
-DSH_VERSION="${DSH_VERSION:-0.1.5-rc.1}"
+DSH_VERSION="${DSH_VERSION:-0.3.0-rc.2}"
 DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
 PROFILE="${PROFILE:-web}"
 REPO_URL="${REPO_URL:-https://github.com/Artenx/dsh-honeybee.git}"
@@ -26,7 +26,9 @@ say() { printf '\033[1;32m%s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33m%s\033[0m\n' "$*" >&2; }
 die() { printf '\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 
-command -v node >/dev/null 2>&1 || die "node.js is required (>= 22.13); install it first."
+command -v node >/dev/null 2>&1 || die "node.js is required (^24.22.3 || >=26.13.1); install it first."
+node -e 'const [a,b,c]=process.versions.node.split(".").map(Number); const ok=(a===24&&(b>22||(b===22&&c>=3)))||(a>=26&&(a>26||b>=13)); process.exit(ok?0:1)' \
+  || die "node.js $(node -v) is unsupported; dsh 0.3.0 requires ^24.22.3 || >=26.13.1."
 command -v git >/dev/null 2>&1 || die "git is required; install it first."
 command -v pnpm >/dev/null 2>&1 || {
   command -v npm >/dev/null 2>&1 || die "neither pnpm nor npm is available; install pnpm >= 11."

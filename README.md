@@ -15,7 +15,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="MIT" /></a>
   <a href="https://github.com/topics/dsh-plugin"><img src="https://img.shields.io/badge/topic-dsh--plugin-amber?style=flat-square" alt="dsh-plugin" /></a>
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/upstream-dsh%400.2.2--rc.1-blue?style=flat-square" alt="upstream dsh 0.2.2-rc.1" /></a>
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/upstream-dsh%400.3.0--rc.2-blue?style=flat-square" alt="upstream dsh 0.3.0-rc.2" /></a>
   <img src="https://img.shields.io/badge/status-developing-orange?style=flat-square" alt="status" />
 </p>
 
@@ -39,7 +39,7 @@ DSH-HoneyBee 是一个 DSH 插件，用于把远程服务器和 Docker 容器接
 
 ### 前置要求
 
-- Node.js >= 22.13
+- Node.js `^24.22.3 || >=26.13.1`（DSH 0.3.0 要求）
 - pnpm >= 11
 - 一份可运行的 DSH 环境
 - 使用 Docker 节点需目标宿主机预装 Docker Engine

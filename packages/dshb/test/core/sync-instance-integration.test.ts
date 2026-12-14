@@ -3,8 +3,9 @@ import { createReadStream, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Session, SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
+import { createSession } from '../helpers/session.js'
 import { NodeRegistry, type NodeSecrets } from '../../src/core/node-registry.js'
 import { WorkspaceBindingsStore } from '../../src/core/workspace-bindings.js'
 import { SyncCoordinator } from '../../src/core/sync/coordinator.js'
@@ -234,7 +235,7 @@ function addSession(instance: TestInstance, sessionIdText: string, workspaceId: 
     cwd: path,
     isSeeded: false,
   }
-  const session = Session.create(sessionId, undefined, header)
+  const session = createSession(header)
   session.append('turn/start', { turn: 1 })
   session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   instance.persistence.add(session)
