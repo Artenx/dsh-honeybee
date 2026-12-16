@@ -28,7 +28,7 @@ describe('single-package distribution', () => {
       devDependencies: Record<string, string>
     }
 
-    expect(pkg.version).toBe('0.1.72')
+    expect(pkg.version).toBe('0.1.73')
     expect(pkg.dsh.compatibility.dshReleases).toBe(pkg.engines.dsh)
     expect(pkg.engines.dsh).toBe('>=0.3.0-rc.2 <0.4.0')
     for (const [name, range] of Object.entries(pkg.peerDependencies)) {

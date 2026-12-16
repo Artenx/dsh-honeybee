@@ -1,5 +1,5 @@
 import { MOBILE_QUERY } from './mobile-layout.js'
-import { computeMenuPosition, shouldForceMenuPosition, type MenuAlign, type MenuRect, type MenuSide } from './menu-position.js'
+import { computeFittedMenuPosition, computeMenuPosition, shouldForceMenuPosition, type MenuAlign, type MenuRect, type MenuSide } from './menu-position.js'
 
 const POSITIONED_ATTRIBUTE = 'data-dshb-menu-positioned'
 const HOVER_CARD_POSITIONED_ATTRIBUTE = 'data-dshb-hover-card-positioned'
@@ -33,6 +33,39 @@ function toRect(element: Element): MenuRect {
 function setStyleIfChanged(element: HTMLElement, property: string, value: string, priority = ''): void {
   if (element.style.getPropertyValue(property) === value && element.style.getPropertyPriority(property) === priority) return
   element.style.setProperty(property, value, priority)
+}
+
+const HEIGHT_LIMITED_ATTRIBUTE = 'data-dshb-menu-height-limited'
+const upstreamMaxHeights = new WeakMap<HTMLElement, number>()
+
+/** 读取并缓存菜单自身的 max-height，避免把我们写入的滚动上限当成上游值。 */
+function readUpstreamMaxHeight(element: HTMLElement): number {
+  const cached = upstreamMaxHeights.get(element)
+  if (cached !== undefined) return cached
+  const raw = getComputedStyle(element).maxHeight
+  const parsed = Number.parseFloat(raw)
+  const value = raw.endsWith('px') && Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY
+  upstreamMaxHeights.set(element, value)
+  return value
+}
+
+/** 清除我们为高菜单写入的滚动高度（不影响上游自己的 max-height）。 */
+function clearMenuHeightLimit(element: HTMLElement): void {
+  if (!element.hasAttribute(HEIGHT_LIMITED_ATTRIBUTE)) return
+  element.style.removeProperty('max-height')
+  element.style.removeProperty('overflow-y')
+  element.style.removeProperty('overscroll-behavior')
+  element.removeAttribute(HEIGHT_LIMITED_ATTRIBUTE)
+}
+
+/** 把高菜单限制在锚点旁的可用空间内，内部滚动，避免整块被钳到屏幕顶部。 */
+function applyMenuHeightLimit(element: HTMLElement, maxHeight: number | undefined): void {
+  clearMenuHeightLimit(element)
+  if (maxHeight === undefined) return
+  element.setAttribute(HEIGHT_LIMITED_ATTRIBUTE, '')
+  setStyleIfChanged(element, 'max-height', `${Math.max(0, Math.floor(maxHeight))}px`)
+  setStyleIfChanged(element, 'overflow-y', 'auto')
+  setStyleIfChanged(element, 'overscroll-behavior', 'contain')
 }
 
 /**
@@ -148,15 +181,23 @@ export function installMenuAnchorFallback(): () => void {
   const positionModelMenu = (menu: HTMLElement): void => {
     const trigger = findModelMenuTrigger(menu)
     if (!trigger) return
+    clearMenuHeightLimit(menu)
     setStyleIfChanged(menu, 'position', 'fixed')
     setStyleIfChanged(menu, 'top', '0px')
     setStyleIfChanged(menu, 'left', '0px')
     setStyleIfChanged(menu, 'right', 'auto')
     setStyleIfChanged(menu, 'bottom', 'auto')
-    const position = computeMenuPosition(toRect(trigger), toRect(menu), 'top', 'end', {
-      width: window.innerWidth,
-      height: window.innerHeight,
-    }, 8, 12)
+    const position = computeFittedMenuPosition(
+      toRect(trigger),
+      toRect(menu),
+      'top',
+      'end',
+      { width: window.innerWidth, height: window.innerHeight },
+      8,
+      12,
+      readUpstreamMaxHeight(menu),
+    )
+    applyMenuHeightLimit(menu, position.maxHeight)
     setStyleIfChanged(menu, 'left', `${position.left}px`)
     setStyleIfChanged(menu, 'top', `${position.top}px`)
     setStyleIfChanged(menu, 'position-anchor', 'none')
@@ -174,10 +215,18 @@ export function installMenuAnchorFallback(): () => void {
     if (!anchor) return
     const target = anchor.matches('button') ? anchor : anchor.querySelector('button') ?? anchor
     const align = (menu.dataset.anchorAlign ?? 'start') as MenuAlign
-    const position = computeMenuPosition(toRect(target), toRect(menu), side, align, {
-      width: window.innerWidth,
-      height: window.innerHeight,
-    })
+    clearMenuHeightLimit(menu)
+    const position = computeFittedMenuPosition(
+      toRect(target),
+      toRect(menu),
+      side,
+      align,
+      { width: window.innerWidth, height: window.innerHeight },
+      8,
+      8,
+      readUpstreamMaxHeight(menu),
+    )
+    applyMenuHeightLimit(menu, position.maxHeight)
     setStyleIfChanged(menu, 'position', 'fixed')
     setStyleIfChanged(menu, 'left', `${position.left}px`)
     setStyleIfChanged(menu, 'top', `${position.top}px`)
@@ -282,6 +331,7 @@ export function installMenuAnchorFallback(): () => void {
     mobile.removeEventListener('change', schedule)
     hoverCardStyle?.remove()
     for (const menu of Array.from(document.querySelectorAll<HTMLElement>(`[${POSITIONED_ATTRIBUTE}]`))) {
+      clearMenuHeightLimit(menu)
       menu.style.removeProperty('position')
       menu.style.removeProperty('left')
       menu.style.removeProperty('top')
@@ -289,6 +339,7 @@ export function installMenuAnchorFallback(): () => void {
       menu.removeAttribute(POSITIONED_ATTRIBUTE)
     }
     for (const menu of Array.from(document.querySelectorAll<HTMLElement>(`[${MODEL_MENU_POSITIONED_ATTRIBUTE}]`))) {
+      clearMenuHeightLimit(menu)
       menu.style.removeProperty('position')
       menu.style.removeProperty('top')
       menu.style.removeProperty('left')
