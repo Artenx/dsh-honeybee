@@ -4,6 +4,9 @@ import { computeFittedMenuPosition, computeMenuPosition, shouldForceMenuPosition
 const POSITIONED_ATTRIBUTE = 'data-dshb-menu-positioned'
 const HOVER_CARD_POSITIONED_ATTRIBUTE = 'data-dshb-hover-card-positioned'
 const MODEL_MENU_POSITIONED_ATTRIBUTE = 'data-dshb-model-menu-positioned'
+const ANCHORED_POPUP_POSITIONED_ATTRIBUTE = 'data-dshb-anchored-popup-positioned'
+/** 通用 anchored 固定弹层（Usage/上下文统计/Toast 等 dialog 或面板）。 */
+export const ANCHORED_POPUP_SELECTOR = '[style*="position-anchor"]'
 
 /**
  * 上游 portal 菜单（含带搜索框的变体）。带搜索的菜单 `role` 为空，
@@ -105,6 +108,7 @@ export function installMenuAnchorFallback(): () => void {
   }
   const mobile = window.matchMedia(MOBILE_QUERY)
   const anchors = new WeakMap<HTMLElement, HTMLElement>()
+  const popupAnchors = new WeakMap<HTMLElement, HTMLElement>()
   let lastPointerTarget: HTMLElement | undefined
   const rememberPointerTarget = (event: Event): void => {
     if (event.target instanceof HTMLElement) lastPointerTarget = event.target
@@ -240,6 +244,68 @@ export function installMenuAnchorFallback(): () => void {
     menu.setAttribute(POSITIONED_ATTRIBUTE, '')
   }
 
+  const findAnchoredPopupAnchor = (popup: HTMLElement): HTMLElement | undefined => {
+    const cached = popupAnchors.get(popup)
+    if (cached?.isConnected) return cached
+    const name = popup.style.getPropertyValue('position-anchor').trim()
+    if (name !== '' && name !== 'none') {
+      for (const element of Array.from(document.querySelectorAll<HTMLElement>('[style]'))) {
+        if (element.style.getPropertyValue('anchor-name').trim() !== name) continue
+        popupAnchors.set(popup, element)
+        return element
+      }
+    }
+    const trigger = Array.from(document.querySelectorAll<HTMLElement>('button[aria-haspopup][aria-expanded="true"]'))
+      .filter((element) => element.getClientRects().length > 0
+        && element.closest('[role="dialog"], [role="menu"], [role="listbox"]') === null)
+      .at(-1)
+    if (trigger) popupAnchors.set(popup, trigger)
+    return trigger
+  }
+
+  /**
+   * 通用 anchored 固定弹层（Usage、上下文统计、ContextMeter 等）的兜底：
+   * 按锚点名称找到触发元素，在手机/不支持 CSS anchor 时改用 fixed + top/left，
+   * 高弹层限制高度滚动，避免落到 position-try 的 viewport 回退顶部。
+   */
+  const positionAnchoredPopup = (popup: HTMLElement): void => {
+    if (popup.getAttribute('aria-hidden') === 'true') return
+    const anchor = findAnchoredPopupAnchor(popup)
+    if (!anchor) return
+    clearMenuHeightLimit(popup)
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    const anchorRect = toRect(anchor)
+    const popupRect = toRect(popup)
+    const side: MenuSide = anchorRect.top + anchorRect.height / 2 > viewport.height / 2 ? 'top' : 'bottom'
+    // 宽面板（统计/用量）沿视口左边展开；小面板靠锚点对齐。
+    const wide = popupRect.width >= viewport.width * 0.75
+    const align: MenuAlign = wide
+      ? 'start'
+      : anchorRect.left + anchorRect.width / 2 > viewport.width / 2 ? 'end' : 'start'
+    const position = computeFittedMenuPosition(
+      anchorRect,
+      popupRect,
+      side,
+      align,
+      viewport,
+      8,
+      8,
+      readUpstreamMaxHeight(popup),
+    )
+    applyMenuHeightLimit(popup, position.maxHeight)
+    setStyleIfChanged(popup, 'position', 'fixed')
+    setStyleIfChanged(popup, 'left', `${wide ? 8 : position.left}px`)
+    setStyleIfChanged(popup, 'top', `${position.top}px`)
+    setStyleIfChanged(popup, 'bottom', 'auto')
+    setStyleIfChanged(popup, 'right', 'auto')
+    setStyleIfChanged(popup, 'position-anchor', 'none')
+    setStyleIfChanged(popup, 'position-area', 'none')
+    setStyleIfChanged(popup, 'position-try-fallbacks', 'none')
+    setStyleIfChanged(popup, 'align-self', 'auto')
+    setStyleIfChanged(popup, 'justify-self', 'auto')
+    popup.setAttribute(ANCHORED_POPUP_POSITIONED_ATTRIBUTE, '')
+  }
+
   const positionHoverCard = (card: HTMLElement): void => {
     const anchor = findHoverCardAnchor(card)
     if (!anchor) return
@@ -285,6 +351,19 @@ export function installMenuAnchorFallback(): () => void {
       for (const menu of Array.from(document.querySelectorAll<HTMLElement>('[data-model-menu]'))) {
         resizeObserver?.observe(menu)
         positionModelMenu(menu)
+      }
+      for (const popup of Array.from(document.querySelectorAll<HTMLElement>(ANCHORED_POPUP_SELECTOR))) {
+        if (popup.hasAttribute('data-anchor-side')
+          || popup.hasAttribute('data-model-menu')
+          || popup.hasAttribute(HOVER_CARD_POSITIONED_ATTRIBUTE)
+          || popup.hasAttribute('data-menu-backing')
+          || popup.getAttribute('aria-modal') === 'true'
+          || String(popup.className).includes('_compact')) continue
+        if (getComputedStyle(popup).position !== 'fixed') continue
+        const rect = popup.getBoundingClientRect()
+        if (rect.width <= 2 || rect.height <= 2) continue
+        resizeObserver?.observe(popup)
+        positionAnchoredPopup(popup)
       }
     }
     if (anchorPositioningSupported) return
@@ -351,6 +430,20 @@ export function installMenuAnchorFallback(): () => void {
       menu.style.removeProperty('align-self')
       menu.style.removeProperty('justify-self')
       menu.removeAttribute(MODEL_MENU_POSITIONED_ATTRIBUTE)
+    }
+    for (const popup of Array.from(document.querySelectorAll<HTMLElement>(`[${ANCHORED_POPUP_POSITIONED_ATTRIBUTE}]`))) {
+      clearMenuHeightLimit(popup)
+      popup.style.removeProperty('position')
+      popup.style.removeProperty('left')
+      popup.style.removeProperty('top')
+      popup.style.removeProperty('right')
+      popup.style.removeProperty('bottom')
+      popup.style.removeProperty('position-anchor')
+      popup.style.removeProperty('position-area')
+      popup.style.removeProperty('position-try-fallbacks')
+      popup.style.removeProperty('align-self')
+      popup.style.removeProperty('justify-self')
+      popup.removeAttribute(ANCHORED_POPUP_POSITIONED_ATTRIBUTE)
     }
     for (const card of Array.from(document.querySelectorAll<HTMLElement>(`[${HOVER_CARD_POSITIONED_ATTRIBUTE}]`))) {
       card.style.removeProperty('position')

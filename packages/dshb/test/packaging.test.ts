@@ -28,7 +28,7 @@ describe('single-package distribution', () => {
       devDependencies: Record<string, string>
     }
 
-    expect(pkg.version).toBe('0.1.73')
+    expect(pkg.version).toBe('0.1.74')
     expect(pkg.dsh.compatibility.dshReleases).toBe(pkg.engines.dsh)
     expect(pkg.engines.dsh).toBe('>=0.3.0-rc.2 <0.4.0')
     for (const [name, range] of Object.entries(pkg.peerDependencies)) {
@@ -97,6 +97,7 @@ describe('single-package distribution', () => {
     // 兜底不能再按 [role="menu"][data-anchor-side] 选，否则 Safari 上会跑顶。
     expect(client).toContain('[data-anchor-side]')
     expect(client).not.toContain('[role="menu"][data-anchor-side]')
+    expect(client).toContain('data-dshb-anchored-popup-positioned')
   })
 
   it('ships mobile safe-area, touch scrolling, and breakpoint refinements', () => {
