@@ -5,6 +5,12 @@ const POSITIONED_ATTRIBUTE = 'data-dshb-menu-positioned'
 const HOVER_CARD_POSITIONED_ATTRIBUTE = 'data-dshb-hover-card-positioned'
 const MODEL_MENU_POSITIONED_ATTRIBUTE = 'data-dshb-model-menu-positioned'
 
+/**
+ * 上游 portal 菜单（含带搜索框的变体）。带搜索的菜单 `role` 为空，
+ * 只会带 data-anchor-side；按 role 选会漏掉工作区选择器等弹层。
+ */
+export const MENU_PORTAL_SELECTOR = '[data-anchor-side]'
+
 function supportsAnchorPositioning(): boolean {
   return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' &&
     CSS.supports('anchor-name: --dshb-test') &&
@@ -218,17 +224,21 @@ export function installMenuAnchorFallback(): () => void {
   }
 
   const positionAll = (): void => {
-    for (const menu of Array.from(document.querySelectorAll<HTMLElement>('[role="menu"][data-anchor-side]'))) {
+    for (const menu of Array.from(document.querySelectorAll<HTMLElement>(MENU_PORTAL_SELECTOR))) {
       const side = (menu.dataset.anchorSide ?? 'bottom') as MenuSide
       if (!shouldForceMenuPosition(side, anchorPositioningSupported, mobile.matches)) continue
       resizeObserver?.observe(menu)
       positionMenu(menu)
     }
-    if (anchorPositioningSupported) return
-    for (const menu of Array.from(document.querySelectorAll<HTMLElement>('[data-model-menu]'))) {
-      resizeObserver?.observe(menu)
-      positionModelMenu(menu)
+    // 手机端即使浏览器声称支持 anchor positioning，也强制 JS 定位模型菜单：
+    // 部分浏览器 CSS.supports 通过但 anchor()/position-try 组合实际失效。
+    if (!anchorPositioningSupported || mobile.matches) {
+      for (const menu of Array.from(document.querySelectorAll<HTMLElement>('[data-model-menu]'))) {
+        resizeObserver?.observe(menu)
+        positionModelMenu(menu)
+      }
     }
+    if (anchorPositioningSupported) return
     for (const card of Array.from(document.querySelectorAll<HTMLElement>('[class*="_compact"][style*="position-anchor"]'))) {
       resizeObserver?.observe(card)
       positionHoverCard(card)

@@ -28,7 +28,7 @@ describe('single-package distribution', () => {
       devDependencies: Record<string, string>
     }
 
-    expect(pkg.version).toBe('0.1.71')
+    expect(pkg.version).toBe('0.1.72')
     expect(pkg.dsh.compatibility.dshReleases).toBe(pkg.engines.dsh)
     expect(pkg.engines.dsh).toBe('>=0.3.0-rc.2 <0.4.0')
     for (const [name, range] of Object.entries(pkg.peerDependencies)) {
@@ -93,6 +93,10 @@ describe('single-package distribution', () => {
     const client = read('../lib/client.js')
     expect(client).toContain('data-dshb-menu-positioned')
     expect(client).toContain('position-anchor')
+    // 0.3.0 的可搜索菜单（工作区选择器等）role 为空，只有 data-anchor-side；
+    // 兜底不能再按 [role="menu"][data-anchor-side] 选，否则 Safari 上会跑顶。
+    expect(client).toContain('[data-anchor-side]')
+    expect(client).not.toContain('[role="menu"][data-anchor-side]')
   })
 
   it('ships mobile safe-area, touch scrolling, and breakpoint refinements', () => {
