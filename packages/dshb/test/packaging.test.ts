@@ -28,7 +28,7 @@ describe('single-package distribution', () => {
       devDependencies: Record<string, string>
     }
 
-    expect(pkg.version).toBe('0.1.74')
+    expect(pkg.version).toBe('0.1.75')
     expect(pkg.dsh.compatibility.dshReleases).toBe(pkg.engines.dsh)
     expect(pkg.engines.dsh).toBe('>=0.3.0-rc.2 <0.4.0')
     for (const [name, range] of Object.entries(pkg.peerDependencies)) {
@@ -98,6 +98,14 @@ describe('single-package distribution', () => {
     expect(client).toContain('[data-anchor-side]')
     expect(client).not.toContain('[role="menu"][data-anchor-side]')
     expect(client).toContain('data-dshb-anchored-popup-positioned')
+  })
+
+  it('loads ssh2 through createRequire for DSH 0.3 loader compatibility', () => {
+    // ssh2 是 CJS 包；DSH 0.3 的 ESM 解析拦截在部分加载顺序下会让
+    // `import { Client } from "ssh2"` 拿到不含 Client 的命名空间。
+    const connection = read('../lib/exec-ssh/connection.js')
+    expect(connection).toContain('createRequire')
+    expect(connection).toMatch(/createRequire\(import\.meta\.url\)\(["']ssh2["']\)/)
   })
 
   it('ships mobile safe-area, touch scrolling, and breakpoint refinements', () => {

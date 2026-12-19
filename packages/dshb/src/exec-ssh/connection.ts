@@ -1,4 +1,16 @@
-import { Client, type ConnectConfig } from 'ssh2'
+import { createRequire } from 'node:module'
+import type { Client as Ssh2Client, ConnectConfig } from 'ssh2'
+
+/**
+ * DSH 0.3 的插件加载器会拦截 ESM 依赖解析；ssh2 是 CommonJS 包，某些加载
+ * 顺序下 `import { Client } from 'ssh2'` 会拿到不含 Client 的命名空间。
+ * 用 createRequire 直接取 CJS exports，并兼容 default 包装。
+ */
+const ssh2Module = createRequire(import.meta.url)('ssh2') as typeof import('ssh2') & {
+  default?: typeof import('ssh2')
+}
+const Client = ssh2Module.Client ?? ssh2Module.default?.Client
+if (typeof Client !== 'function') throw new Error('ssh2 Client export is unavailable')
 
 export interface SshAuthConfig {
   kind: 'password' | 'key' | 'agent'
@@ -85,8 +97,8 @@ export function buildConnectConfig(target: SshTarget, secrets: SshSecrets): Conn
 }
 
 export class SshConnection {
-  private client: Client | null = null
-  private connecting: Promise<Client> | null = null
+  private client: Ssh2Client | null = null
+  private connecting: Promise<Ssh2Client> | null = null
   private closed = false
 
   constructor(
@@ -94,7 +106,7 @@ export class SshConnection {
     private readonly secrets: SshSecrets,
   ) {}
 
-  async getClient(): Promise<Client> {
+  async getClient(): Promise<Ssh2Client> {
     if (this.closed) throw toConnectionError(new Error('connection closed'))
     if (this.client) return this.client
     if (this.connecting) return this.connecting
@@ -124,7 +136,7 @@ export class SshConnection {
     }
   }
 
-  private async connectWithRetry(): Promise<Client> {
+  private async connectWithRetry(): Promise<Ssh2Client> {
     let lastErr: unknown
     for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
       if (this.closed) throw toConnectionError(new Error('connection closed'))
@@ -146,7 +158,7 @@ export class SshConnection {
     throw toConnectionError(lastErr)
   }
 
-  private connectOnce(): Promise<Client> {
+  private connectOnce(): Promise<Ssh2Client> {
     return new Promise((resolve, reject) => {
       const client = new Client()
       let settled = false
